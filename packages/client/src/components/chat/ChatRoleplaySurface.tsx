@@ -37,17 +37,7 @@ import {
   type SpritePlacement,
   type SpriteSide,
 } from "@marinara-engine/shared";
-import {
-  BookOpen,
-  FileText,
-  Loader2,
-  ChevronUp,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  User,
-  Puzzle,
-} from "lucide-react";
+import { BookOpen, FileText, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, User, Puzzle } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { useRenderTimer } from "../../lib/perf-diagnostics";
 import { getConnectedChatDisplayName } from "../../lib/chat-display";
@@ -61,10 +51,18 @@ import {
   resolveTranscriptRenderWindowSize,
   TRANSCRIPT_RENDER_WINDOW_STEP,
 } from "../../lib/transcript-render-window";
-import { selectSidebarShown, useUIStore } from "../../stores/ui.store";
+import { useUIStore } from "../../stores/ui.store";
 import { useChatStore } from "../../stores/chat.store";
 import { useGameStateStore } from "../../stores/game-state.store";
+import {
+  backgroundFileName,
+  backgroundShowsTimeOfDay,
+  backgroundShowsWeather,
+  readChatBackground,
+  useSceneShelter,
+} from "../../hooks/use-scene-shelter";
 import { useChatComposerFocused, useChatKeyboardOpen } from "../../hooks/use-visual-viewport-chat-bottom";
+import { useChatRowsMeasured } from "../../hooks/use-chat-rows-measured";
 import { useActiveLorebookEntries, useLorebooks } from "../../hooks/use-lorebooks";
 import { usePresetFull, usePresets } from "../../hooks/use-presets";
 import { useInstalledCapabilityPackages } from "../../hooks/use-capability-packages";
@@ -128,6 +126,7 @@ import {
   useGameChatStoryboards,
   useGenerateGameTurnStoryboard,
 } from "../../hooks/use-game-storyboards";
+import { Spinner } from "../ui/Spinner";
 
 type ChatData = ComponentProps<typeof ChatCommonOverlays>["chat"];
 
@@ -208,18 +207,34 @@ function useIsMobileToolbarViewport() {
   return isMobileViewport;
 }
 
-function WeatherEffectsConnected({ paused }: { paused: boolean }) {
+function WeatherEffectsConnected({ paused, backgroundBlurPx }: { paused: boolean; backgroundBlurPx: number }) {
   const storyWeather = useGameStateStore((s) => s.current?.weather ?? null);
   const storyTime = useGameStateStore((s) => s.current?.time ?? null);
   // Fork: the date sets the season's layer.
   const date = useGameStateStore((s) => s.current?.date ?? null);
+  const location = useGameStateStore((s) => s.current?.location ?? null);
+  const chatId = useChatStore((s) => s.activeChat?.id ?? null);
   // Fork: the weather panel can pick the weather and time, tune them, and play their sounds.
-  const chatId = useChatStore((s) => s.activeChatId);
   const tuning = useChatWeatherPrefs(chatId);
   const { weather, time: timeOfDay } = effectiveWeatherInput(tuning, { weather: storyWeather, time: storyTime });
   // Fork: the season where the story is, asked once per place and month.
-  const location = useGameStateStore((s) => s.current?.location ?? null);
   const season = useForkSeason(chatId, date, location);
+  const chatMetadata = useChatStore((s) => s.activeChat?.metadata);
+  const shelter = useSceneShelter(chatId, chatMetadata, location);
+  const shownBackground = useUIStore((s) => s.chatBackground);
+  const shownFile = backgroundFileName(shownBackground) ?? readChatBackground(chatMetadata);
+  // A weather or time of day version of the background already shows the weather or the sky.
+  const paintedWeather = backgroundShowsWeather(shownFile, weather);
+  const paintedTime = backgroundShowsTimeOfDay(shownFile, timeOfDay);
+  const blurStyle = getBackgroundBlurStyle(backgroundBlurPx);
+  const maskScale = blurStyle.transform ? Math.min(1.08, 1 + backgroundBlurPx * 0.0025) : 1;
+  const windowMask = useMemo(
+    () =>
+      paintedWeather && shownFile
+        ? { url: `/api/backgrounds/weather-mask/${encodeURIComponent(shownFile)}`, scale: maskScale }
+        : null,
+    [paintedWeather, shownFile, maskScale],
+  );
   return (
     <Suspense fallback={null}>
       <WeatherEffects
@@ -231,6 +246,10 @@ function WeatherEffectsConnected({ paused }: { paused: boolean }) {
         tuning={tuning}
         showCelestial={tuning.celestial !== "hide"}
         withSound
+        shelter={shelter}
+        paintedWeather={paintedWeather}
+        paintedTime={paintedTime}
+        windowMask={windowMask}
       />
     </Suspense>
   );
@@ -426,6 +445,7 @@ function StreamingIndicator({
   chatMode,
   groupChatMode,
   colorInlineNames,
+  colorPersonaInlineNames,
   expressionAvatarResolver,
   visualNovel = false,
   visualNovelParagraphIndex,
@@ -440,6 +460,7 @@ function StreamingIndicator({
   chatMode: string;
   groupChatMode?: string;
   colorInlineNames?: boolean;
+  colorPersonaInlineNames?: boolean;
   expressionAvatarResolver?: ExpressionAvatarResolver;
   visualNovel?: boolean;
   visualNovelParagraphIndex?: number;
@@ -493,6 +514,7 @@ function StreamingIndicator({
         chatMode={chatMode}
         groupChatMode={groupChatMode}
         colorInlineNames={colorInlineNames}
+        colorPersonaInlineNames={colorPersonaInlineNames}
         chatCharacterIds={chatCharIds}
         mergedGroupCharacterIds={mergedGroupCharacterIds}
         expressionAvatarResolver={expressionAvatarResolver}
@@ -716,7 +738,7 @@ function ActiveContextLinksPanel({
             <Suspense
               fallback={
                 <div className="flex items-center gap-2 py-4 text-xs text-[var(--muted-foreground)]">
-                  <Loader2 size="0.75rem" className="animate-spin" />
+                  <Spinner size="sm" />
                   {t("chat.toolbar.loadingActiveContext")}
                 </div>
               }
@@ -755,7 +777,7 @@ function RoleplaySummaryPanel({
 function RoleplayDrawerLoading({ label }: { label: string }) {
   return (
     <div className="flex items-center gap-2 py-3 text-xs text-[var(--muted-foreground)]">
-      <Loader2 size="0.75rem" className="animate-spin" />
+      <Spinner size="sm" />
       {label}
     </div>
   );
@@ -804,7 +826,6 @@ type RoleplaySurfaceProps = {
   generationVisualsPaused: boolean;
   agentProcessing: boolean;
   regenerateMessageId: string | null;
-  shouldAnimateMessages: boolean;
   summaryContextSize: number;
   totalMessageCount: number;
   lastAssistantMessageId: string | null;
@@ -843,7 +864,7 @@ type RoleplaySurfaceProps = {
   /** R2: the reply that gets the checkup's quiet line, and the line itself. */
   replyCheckupMessageId?: string | null;
   replyCheckup?: ReactNode;
-  onSetActiveSwipe: (messageId: string, index: number) => void;
+  onSetActiveSwipe: (messageId: string, index: number) => void | Promise<boolean | undefined>;
   onToggleConversationStart: (
     messageId: string,
     sharedStart: boolean,
@@ -864,7 +885,7 @@ type RoleplaySurfaceProps = {
   isForkingScene?: boolean;
   onOpenScheduleEditor?: ComponentProps<typeof ChatCommonOverlays>["onOpenScheduleEditor"];
   onCloseSettings: (options?: { force?: boolean }) => void;
-  onIllustrate?: (prompt?: string, messageRange?: [string, string]) => void;
+  onIllustrate?: (prompt?: string, messageRange?: [string, string], promptTemplateId?: string) => void;
   onHtml?: (prompt?: string) => void | Promise<void>;
   onRoleplayVideo?: (description?: string) => void | Promise<void>;
   onIllustrateWithAgent?: (agentType: string) => void | Promise<void>;
@@ -946,7 +967,6 @@ export function ChatRoleplaySurface({
   generationVisualsPaused,
   agentProcessing,
   regenerateMessageId,
-  shouldAnimateMessages,
   summaryContextSize,
   totalMessageCount,
   lastAssistantMessageId,
@@ -1035,6 +1055,19 @@ export function ChatRoleplaySurface({
   const continuationMessageId = useChatStore((s) => s.continuationStreams.get(activeChatId)?.messageId);
   const inlineStreamingMessageId = regenerateMessageId ?? continuationMessageId ?? null;
   const { t: localizeUi } = useUiTranslation();
+  // One Peek handler per message that keeps its identity, so the memoized rows skip re-rendering when
+  // this surface re-renders (an inline arrow re-rendered every message, e.g. on opening Chat settings).
+  const peekPromptFor = useMemo(() => {
+    const handlers = new Map<string, () => void>();
+    return (messageId: string) => {
+      let handler = handlers.get(messageId);
+      if (!handler) {
+        handler = () => onPeekPrompt(messageId);
+        handlers.set(messageId, handler);
+      }
+      return handler;
+    };
+  }, [onPeekPrompt]);
   const { t } = useTranslation();
   const { data: installedCapabilities = [] } = useInstalledCapabilityPackages();
   const memoryContextStarts = useMemo(() => {
@@ -1090,8 +1123,6 @@ export function ChatRoleplaySurface({
   const linkedChatName = chat?.connectedChatId
     ? getConnectedChatDisplayName(allChats?.find((c) => c.id === chat.connectedChatId))
     : undefined;
-  const sidebarOpen = useUIStore(selectSidebarShown);
-  const rightPanelOpen = useUIStore((s) => s.rightPanelOpen);
   const chatBackgroundBlur = useUIStore((s) => s.chatBackgroundBlur);
   const roleplayReducedPaintEffects = useUIStore((s) => s.roleplayReducedPaintEffects);
   const defaultDisplayStyle = useUIStore((s) => s.roleplayDisplayStyle);
@@ -1101,6 +1132,9 @@ export function ChatRoleplaySurface({
   const visualNovel = isRoleplay && (chatMeta.roleplayDisplayStyle ?? defaultDisplayStyle) === "visual-novel";
   // Undefined until the chat sets it; ChatMessage then falls back to the retired global switch.
   const colorInlineNames = typeof chatMeta.colorInlineNames === "boolean" ? chatMeta.colorInlineNames : undefined;
+  // Undefined until the chat sets it; ChatMessage then follows the character switch above.
+  const colorPersonaInlineNames =
+    typeof chatMeta.colorPersonaInlineNames === "boolean" ? chatMeta.colorPersonaInlineNames : undefined;
   const chatPosition = useUIStore((s) => s.roleplayChatPosition);
   const roleplayAvatarStyle = useUIStore((s) => s.roleplayAvatarStyle);
   const roleplayAvatarScale = useUIStore((s) => s.roleplayAvatarScale);
@@ -1299,9 +1333,7 @@ export function ChatRoleplaySurface({
     const timer = window.setInterval(() => {
       if (
         document.hidden ||
-        document.querySelector(
-          '[data-component="Modal"], [data-component="ExpandedTextarea"], [data-macro-modal], textarea:focus, input:focus',
-        )
+        document.querySelector('.mari-modal, [data-component="ExpandedTextarea"], textarea:focus, input:focus')
       )
         return;
       setVnParagraphIndex(currentParagraphIndex + 1);
@@ -1325,7 +1357,7 @@ export function ChatRoleplaySurface({
   const ambientVisualsPaused =
     generationVisualsPaused || (isMobileToolbarViewport && (keyboardOpen || composerFocused || hasMobileDraftInput));
   const weatherEffectsPaused = isMobileToolbarViewport && (keyboardOpen || composerFocused || hasMobileDraftInput);
-  const hideEchoChamberOnMobile = sidebarOpen || rightPanelOpen || settingsOpen || wizardOpen;
+  const hideEchoChamberOnMobile = settingsOpen || wizardOpen;
   const showSpriteOverlay = expressionAgentEnabled && spriteCharacterIds.length > 0 && spriteDisplayModes.length > 0;
   // Avatars show independently of the Expression Engine; the user hides the full-body sprite by hand.
   const avatarAgentIds = useChatAvatarAgentIds(chatMeta);
@@ -1390,6 +1422,7 @@ export function ChatRoleplaySurface({
     vnHistoryOpen,
     vnMediaTarget,
   ]);
+  useChatRowsMeasured(scrollRef);
 
   useEffect(() => {
     initialLoadSettledRef.current = false;
@@ -2076,7 +2109,9 @@ export function ChatRoleplaySurface({
         {/* Fork: the light follows the story's time of day; the newest reply follows a swiping thumb. */}
         {chatMode === "roleplay" && <ForkStoryLight />}
         {chatMode === "roleplay" && <ForkSwipeFeel message={latestStoryboardMessage} busy={isStreaming} />}
-        {weatherEffects && <WeatherEffectsConnected paused={weatherEffectsPaused} />}
+        {weatherEffects && (
+          <WeatherEffectsConnected paused={weatherEffectsPaused} backgroundBlurPx={chatBackgroundBlur} />
+        )}
         {visualNovel && !vnHistoryOpen && (
           <div
             ref={setVnMediaTarget}
@@ -2254,11 +2289,7 @@ export function ChatRoleplaySurface({
                       disabled={isFetchingNextPage}
                       className={HISTORY_PAGER_BUTTON_CLASS}
                     >
-                      {isFetchingNextPage ? (
-                        <Loader2 size="0.75rem" className="animate-spin" />
-                      ) : (
-                        <ChevronUp size="0.75rem" />
-                      )}
+                      {isFetchingNextPage ? <Spinner size="sm" /> : <ChevronUp size="0.75rem" />}
                       {localizeUi("ui.chat.chatroleplaysurface.loadMore")}
                     </button>
                   </div>
@@ -2273,7 +2304,7 @@ export function ChatRoleplaySurface({
 
                 {isLoading && (
                   <div className="flex flex-col items-center gap-3 py-12">
-                    <div className="h-8 w-8 animate-spin rounded-full border-2 border-foreground/20 border-t-white/60" />
+                    <Spinner size="lg" className="h-8 w-8 text-white/60" />
                   </div>
                 )}
 
@@ -2304,15 +2335,7 @@ export function ChatRoleplaySurface({
                       roleplayStoryboardAutoMode === "illustration" ||
                       roleplayStoryboardAutoMode === "animation");
                   const forkMessageBody = (
-                    <div
-                      key={msg.id}
-                      className={shouldAnimateMessages ? "animate-message-in" : undefined}
-                      style={
-                        shouldAnimateMessages
-                          ? { animationDelay: `${Math.min(i * 30, 200)}ms`, animationFillMode: "backwards" }
-                          : undefined
-                      }
-                    >
+                    <div key={msg.id}>
                       {isRegenerating ? (
                         <RegeneratingMessageContent
                           msg={msg}
@@ -2322,7 +2345,7 @@ export function ChatRoleplaySurface({
                           onSetActiveSwipe={onSetActiveSwipe}
                           onToggleConversationStart={onToggleConversationStart}
                           onToggleHiddenFromAI={onToggleHiddenFromAI}
-                          onPeekPrompt={() => onPeekPrompt(msg.id)}
+                          onPeekPrompt={peekPromptFor(msg.id)}
                           onBranch={onBranch}
                           onCloneSceneFromHere={onCloneSceneFromHere}
                           isCloneSceneFromHereDisabled={isCloneSceneFromHereDisabled}
@@ -2336,6 +2359,7 @@ export function ChatRoleplaySurface({
                           isGrouped={isGrouped(sourceIndex)}
                           groupChatMode={groupChatMode}
                           colorInlineNames={colorInlineNames}
+                          colorPersonaInlineNames={colorPersonaInlineNames}
                           chatCharacterIds={chatCharIds}
                           mergedGroupCharacterIds={activeChatCharacterIds}
                           expressionAvatarResolver={expressionAvatarResolver}
@@ -2362,7 +2386,7 @@ export function ChatRoleplaySurface({
                           onSetActiveSwipe={onSetActiveSwipe}
                           onToggleConversationStart={onToggleConversationStart}
                           onToggleHiddenFromAI={onToggleHiddenFromAI}
-                          onPeekPrompt={() => onPeekPrompt(msg.id)}
+                          onPeekPrompt={peekPromptFor(msg.id)}
                           onBranch={onBranch}
                           onCloneSceneFromHere={onCloneSceneFromHere}
                           isCloneSceneFromHereDisabled={isCloneSceneFromHereDisabled}
@@ -2376,6 +2400,7 @@ export function ChatRoleplaySurface({
                           isGrouped={isGrouped(sourceIndex)}
                           groupChatMode={groupChatMode}
                           colorInlineNames={colorInlineNames}
+                          colorPersonaInlineNames={colorPersonaInlineNames}
                           chatCharacterIds={chatCharIds}
                           mergedGroupCharacterIds={activeChatCharacterIds}
                           noExpressionCharacterIds={noExpressionCharacterIds}
@@ -2423,6 +2448,7 @@ export function ChatRoleplaySurface({
                     chatMode={chatMode}
                     groupChatMode={groupChatMode}
                     colorInlineNames={colorInlineNames}
+                    colorPersonaInlineNames={colorPersonaInlineNames}
                     expressionAvatarResolver={expressionAvatarResolver}
                   />
                 )}
@@ -2484,6 +2510,7 @@ export function ChatRoleplaySurface({
                               personaInfo={personaInfo}
                               groupChatMode={groupChatMode}
                               colorInlineNames={colorInlineNames}
+                              colorPersonaInlineNames={colorPersonaInlineNames}
                               chatCharacterIds={chatCharIds}
                               mergedGroupCharacterIds={activeChatCharacterIds}
                               expressionAvatarResolver={expressionAvatarResolver}
@@ -2502,6 +2529,7 @@ export function ChatRoleplaySurface({
                               chatMode="roleplay"
                               groupChatMode={groupChatMode}
                               colorInlineNames={colorInlineNames}
+                              colorPersonaInlineNames={colorPersonaInlineNames}
                               expressionAvatarResolver={expressionAvatarResolver}
                             />
                           )
@@ -2525,6 +2553,7 @@ export function ChatRoleplaySurface({
                             personaInfo={personaInfo}
                             groupChatMode={groupChatMode}
                             colorInlineNames={colorInlineNames}
+                            colorPersonaInlineNames={colorPersonaInlineNames}
                             chatCharacterIds={chatCharIds}
                             mergedGroupCharacterIds={activeChatCharacterIds}
                             noExpressionCharacterIds={noExpressionCharacterIds}

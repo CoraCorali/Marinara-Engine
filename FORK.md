@@ -1220,10 +1220,40 @@ and Gemini's rewrite instruction, and Edit & resend clearing the "Failed · Retr
 - **SillyTavern lorebook settings under `extensions`**: 2.5.2 reads these itself now, so the fork's own
   version of that fix is gone and the importer is stock again.
 
+### Synced with Marinara 2.5.3 (2026-11-29)
+
+Merged upstream main (v2.5.3 and the README hotfix after it). Seven files conflicted:
+
+- `generate.routes.ts` and `retry-agents-route.ts`: upstream moved the agent result handling (choices, World
+  State and the trackers) out of both routes into `services/generation/agent-result-effects/`. The fork's two
+  additions moved with it: the choices remember which agent made them (`cyoa-choices.ts`), and the
+  relationship agent is now one shared effect (`agent-result-effects/fork-bonds.ts`) that both a reply and a
+  re-roll use. Board pins and the outfit still share the image budget beside upstream's new emoji pictures.
+- `marinara.importer.ts`: updating a preset in place also carries upstream's new game story settings.
+- `prompts.routes.ts`, `ImportPresetModal.tsx`, `chats.storage.ts`: both sides kept.
+- `CyoaChoices.tsx` and `ChatInput.tsx`: upstream swapped its spinner icon for a shared `Spinner`; the fork's
+  larger buttons stay.
+
+Upstream now wants regression tests in area folders, so the fork's tests moved to `scripts/regressions/fork/`
+(added as an area in `check-regression-layout.mjs`).
+
+On this branch (through `main`), the rest of what it took:
+
+- The relationship agent's shared effect also passes the reply and the persona's name, so a swipe or re-roll
+  replaces its earlier reading and "with Kyli" means the persona (`personaName` on the effect's deps).
+- World State's recent events keep the branch's cap (text only, the newest 20), now in generate's save.
+- The mid-stream error check for gateways (LinkAPI, OpenRouter) sits in upstream's new SSE reader.
+- Weather: the panel's tuning, season layers, sounds and tint sit on top of upstream's new indoor and painted
+  background handling. Indoors, the season's layers and shooting stars stay outside like the rest.
+- Upstream no longer stops a reply when the app drops its connection, so the fork's local-only abort on
+  disconnect is gone with it (Stop still uses it). Roleplay messages lost their open-chat stagger upstream.
+- Smaller: the push-story menu uses upstream's `useDismiss`; Fix this part reads open dialogs from
+  `layer-stack`; Pin to board stays in the image viewer, hidden while editing.
+
 ## Upstream files touched
 
 Fork-only code lives in `packages/client/src/lib/fork/`, `Fork*` components, `packages/shared/src/features/fork-bond-shapes.ts`, `packages/server/src/services/import/fork/`
-and `scripts/regressions/fork-*.regression.ts`.
+and `scripts/regressions/fork/`.
 Edits to upstream files are marked with a `Fork:` comment.
 
 | File                                                                                       | Why                                                                                               |

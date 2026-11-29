@@ -2,7 +2,8 @@
 // Chat: Dynamic Weather Effects — ambient particles
 // that change based on roleplay weather + time of day
 // ──────────────────────────────────────────────
-import { useEffect, useRef, useMemo, useState } from "react";
+import { useEffect, useRef, useMemo, useState, type CSSProperties } from "react";
+import type { SceneShelter } from "@marinara-engine/shared";
 import { advanceWeatherFrameClock } from "../../lib/weather-frame-clock";
 import { useReducedAmbientEffects } from "../../hooks/use-reduced-ambient-effects";
 import {
@@ -11,8 +12,12 @@ import {
   drawWeatherMoon,
   drawWeatherParticles,
   drawWeatherSun,
+  paintedSkyStill,
+  paintedWeatherRenderConfig,
   resolveWeatherRenderConfig,
+  shelterWeatherRenderConfig,
   stepWeatherParticles,
+  stillPaintedSky,
   weatherCelestialX,
   weatherCelestialY,
   type WeatherParticle,
@@ -40,6 +45,41 @@ interface WeatherEffectsProps {
   tuning?: WeatherPrefs;
   /** Fork: play the weather's sounds when they are switched on. */
   withSound?: boolean;
+  /** "indoors": the weather stays outside (only its colour and lightning light come in). */
+  shelter?: SceneShelter;
+  /** The chat background is a weather version of this weather, so the picture already shows it. */
+  paintedWeather?: boolean;
+  /**
+   * The chat background is a time of day version of this time (the night picture at night), so the
+   * picture already has its sky and light: no tint, sun, moon or stars are drawn over it.
+   */
+  paintedTime?: boolean;
+  /**
+   * The window stencil of the painted background (an alpha PNG address on this server) and the
+   * background's own zoom. With it, the weather is drawn in full but shows only through the glass.
+   */
+  windowMask?: { url: string; scale?: number } | null;
+}
+
+/** The stencil address once the picture has loaded, so a missing stencil never hides the weather. */
+function useLoadedMask(url: string | null): string | null {
+  const [loaded, setLoaded] = useState<string | null>(null);
+  useEffect(() => {
+    if (!url) return;
+    let alive = true;
+    const img = new Image();
+    img.onload = () => {
+      if (alive) setLoaded(url);
+    };
+    img.onerror = () => {
+      if (alive) setLoaded(null);
+    };
+    img.src = url;
+    return () => {
+      alive = false;
+    };
+  }, [url]);
+  return url && loaded === url ? loaded : null;
 }
 
 // ═══════════════════════════════════════════════
@@ -55,8 +95,17 @@ export function WeatherEffects({
   paused = false,
   tuning,
   withSound = false,
+  shelter = "",
+  paintedWeather = false,
+  paintedTime = false,
+  windowMask = null,
 }: WeatherEffectsProps) {
   const reduceAmbientEffects = useReducedAmbientEffects();
+  // A painted weather version counts as indoors unless the scene is known to be outdoors.
+  const indoors = shelter === "indoors" || (paintedWeather && shelter !== "outdoors");
+  // Behind the glass: the painted room has a window stencil, so the full weather falls only there.
+  const maskUrl = useLoadedMask(paintedWeather && shelter !== "outdoors" ? (windowMask?.url ?? null) : null);
+  const masked = !!maskUrl;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const particlesRef = useRef<WeatherParticle[]>([]);
   const frameRef = useRef<number>(0);
@@ -80,8 +129,21 @@ export function WeatherEffects({
   const tuningKey = tuning ? JSON.stringify({ ...tuning, opacity: 1, brightness: 1, tint: "", light: true }) : "";
   const config = useMemo(() => {
     const resolved = resolveWeatherRenderConfig(weather, timeOfDay, date, season);
-    return tuningKey ? applyWeatherTuning(resolved, JSON.parse(tuningKey) as WeatherPrefs) : resolved;
-  }, [weather, timeOfDay, date, season, tuningKey]);
+    const tuned = tuningKey ? applyWeatherTuning(resolved, JSON.parse(tuningKey) as WeatherPrefs) : resolved;
+    // Only the windows show (often a sixth of the screen), so three times the falling weather keeps
+    // the glass as busy as the open screen would be.
+    const shown = masked
+      ? paintedSkyStill(tuned)
+        ? stillPaintedSky(tuned)
+        : { ...tuned, count: Math.min(400, tuned.count * 3) }
+      : paintedWeather
+        ? paintedWeatherRenderConfig(tuned, shelter)
+        : shelterWeatherRenderConfig(tuned, shelter);
+    // A time of day version already has its own sky, masked or not.
+    return paintedTime
+      ? { ...shown, tint: "", celestial: "none" as const, addStars: false, sunRays: false, sunsetGlow: false }
+      : shown;
+  }, [weather, timeOfDay, date, season, tuningKey, shelter, paintedWeather, paintedTime, masked]);
   const fireplace = useForkWeatherStore((s) => s.fireplace);
   const soundScene = useMemo(() => weatherSoundScene(config, fireplace), [config, fireplace]);
   const sound = withSound ? <ForkWeatherSound scene={soundScene} /> : null;
@@ -95,7 +157,9 @@ export function WeatherEffects({
       config.addFireflies ||
       config.addStars ||
       shouldDrawCelestial ||
-      config.sunsetGlow);
+      config.sunsetGlow ||
+      // Indoors nothing falls, but the weather's colour and lightning still reach the room.
+      (indoors && (!!config.overlay || !!config.tint || config.lightning)));
 
   useEffect(() => {
     if (!shouldRender) return;
@@ -322,6 +386,7 @@ export function WeatherEffects({
     return () => {
       running = false;
       if (frameRef.current !== 0) cancelAnimationFrame(frameRef.current);
+      frameRef.current = 0;
       if (resumeFallbackRef.current === ensureFallbackRunning) resumeFallbackRef.current = null;
       window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -338,6 +403,25 @@ export function WeatherEffects({
       />
     ) : null;
 
+  const maskScale = windowMask?.scale ?? 1;
+  const canvasStyle = useMemo<CSSProperties | undefined>(() => {
+    if (!maskUrl) return undefined;
+    // Lined up with the background picture: cover, centred, and the same zoom its blur adds.
+    const image = `url("${maskUrl}")`;
+    return {
+      maskImage: image,
+      WebkitMaskImage: image,
+      maskSize: "cover",
+      WebkitMaskSize: "cover",
+      maskPosition: "center",
+      WebkitMaskPosition: "center",
+      maskRepeat: "no-repeat",
+      WebkitMaskRepeat: "no-repeat",
+      maskMode: "alpha",
+      ...(maskScale !== 1 ? { transform: `scale(${maskScale})` } : {}),
+    };
+  }, [maskUrl, maskScale]);
+
   if (!shouldRender) {
     return (
       <>
@@ -353,14 +437,18 @@ export function WeatherEffects({
     <>
       {sound}
       <canvas
-        key={`${weather ?? ""}:${timeOfDay ?? ""}:${date ?? ""}:${season === undefined ? "date" : (season ?? "none")}:${showCelestial ? "celestial" : "particles"}:${workerFailed ? "fallback" : "worker"}:${tuningKey}`}
+        key={`${weather ?? ""}:${timeOfDay ?? ""}:${date ?? ""}:${season === undefined ? "date" : (season ?? "none")}:${shelter}:${paintedWeather ? "pw:" : ""}${paintedTime ? "pt:" : ""}${masked ? "masked:" : ""}${showCelestial ? "celestial" : "particles"}:${workerFailed ? "fallback" : "worker"}:${tuningKey}`}
         ref={canvasRef}
         className="pointer-events-none absolute inset-0 z-0 h-full w-full [contain:strict]"
         // Fork: opacity and brightness are the browser's job, so the sliders cost no drawing.
         style={
           tuning && (tuning.opacity !== 1 || tuning.brightness !== 1)
-            ? { opacity: Math.min(1, Math.max(0.1, tuning.opacity)), filter: `brightness(${tuning.brightness})` }
-            : undefined
+            ? {
+                ...canvasStyle,
+                opacity: Math.min(1, Math.max(0.1, tuning.opacity)),
+                filter: `brightness(${tuning.brightness})`,
+              }
+            : canvasStyle
         }
       />
       {tint}

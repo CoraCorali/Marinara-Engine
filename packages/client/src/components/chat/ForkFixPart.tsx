@@ -31,7 +31,7 @@ import { FORK_JOBS, useForkJobModels, useSetForkJobModels } from "../../hooks/us
 import { isSingleWordSelection } from "../../lib/fork/sentence-range";
 import { useBackDismiss } from "../../hooks/use-back-dismiss";
 import { FORK_SWITCH_CLASS } from "../../lib/fork/switch";
-import { isModalOverlayOpen } from "../../lib/modal-overlay-registry";
+import { isModalOverlayOpen } from "../../lib/layer-stack";
 
 type MessageLike = { id: string; role: string; content: string };
 
