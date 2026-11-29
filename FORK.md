@@ -1250,6 +1250,23 @@ On this branch (through `main`), the rest of what it took:
 - Smaller: the push-story menu uses upstream's `useDismiss`; Fix this part reads open dialogs from
   `layer-stack`; Pin to board stays in the image viewer, hidden while editing.
 
+### Bug sweep after the 2.5.3 sync (2026-11-29)
+
+- **Applying a settings profile no longer wipes or swaps a story's fork state.** A profile copies every chat
+  setting except a list of per-story ones, and the fork's keys were not on it: applying one replaced this story's
+  phone (contacts, waiting texts, calls), earliest-chapters recap, "Appearance today" and weather picks with
+  another chat's, and the new-chat wizard carried them into new chats. They are on the list now.
+- **The phone's back button steps back a screen** (a conversation to the message list, a call to its thread)
+  before it closes the phone.
+- **Side calls get a model's "error" finish back** instead of a thrown error, so the phone can ask again and a
+  summary says it did not complete. The story reply still fails on it. A chunk with no choices is left to
+  upstream's own "missing choices" message.
+- **Stop waits for a local backend's abort again**, as upstream does, so a quick resend cannot start while
+  KoboldCpp is still writing. A hosted API is still never sent it.
+- **Continue Chapter and Rewrite recap use the app's own confirm dialog** instead of the browser's.
+- Upstream guards kept green: the phone writes its run state with its keys spelled out (the metadata-ownership
+  sweep), and the regex imports keep the call upstream's import check looks for.
+
 ## Upstream files touched
 
 Fork-only code lives in `packages/client/src/lib/fork/`, `Fork*` components, `packages/shared/src/features/fork-bond-shapes.ts`, `packages/server/src/services/import/fork/`

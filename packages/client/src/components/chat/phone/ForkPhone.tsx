@@ -4,6 +4,7 @@
 // The 📱 pill opens your phone: a thread per card character, each a texting app inside the skin
 // you picked. What you text sits in the chat after the newest message, and the story's writer is
 // told about it. Off by default; switched on per chat, since a fantasy story has no phones.
+import { useBackDismiss } from "../../../hooks/use-back-dismiss";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -389,6 +390,16 @@ export function ForkPhoneApp({
     if (!call || !callLine.trim() || callAction.isPending) return;
     callAction.mutate({ action: "say", line: callLine }, { onSuccess: () => setCallLine("") });
   };
+  // The phone's back button steps back a screen, the way a real phone does, before it closes the phone.
+  useBackDismiss(view.name !== "home", () =>
+    setView(
+      view.name === "call" && call
+        ? { name: "thread", to: call.from }
+        : view.name === "contact" && view.from
+          ? { name: "thread", to: view.from }
+          : { name: "home" },
+    ),
+  );
   // Whatever box is on screen: the text you are writing, or your line on the call.
   const box =
     view.name === "call"

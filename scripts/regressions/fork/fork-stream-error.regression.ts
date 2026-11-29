@@ -57,6 +57,14 @@ try {
     provider.chatComplete([{ role: "user", content: "Go." }], { model: "m", stream: true, onToken: () => {} }),
     /upstream overloaded/,
   );
+  // A side call hands a bare "error" finish back to its caller, which decides what it means.
+  mode = "finish-error";
+  const sideCall = await provider.chatComplete([{ role: "user", content: "Go." }], {
+    model: "m",
+    stream: true,
+    onToken: () => {},
+  });
+  assert.equal(sideCall.finishReason, "error", "a side call reports the error finish instead of throwing");
 } finally {
   server.close();
 }

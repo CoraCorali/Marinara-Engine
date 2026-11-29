@@ -308,7 +308,9 @@ export function CharacterRegexSection({
             // Force-scope every imported script to this character.
             // Fork: wait out the server's request limit instead of skipping the rest of the pack.
             await retryWhenRateLimited(
-              () => importRegex.mutateAsync({ ...normalized, targetCharacterIds: [characterId] }),
+              async () => {
+                await importRegex.mutateAsync({ ...normalized, targetCharacterIds: [characterId] });
+              },
               () => setImportWarning(localizeUi("ui.regex.importWaitingForServer")),
             );
             imported++;

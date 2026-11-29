@@ -708,10 +708,20 @@ export class OpenAIProvider extends BaseLLMProvider {
     return typeof message === "string" ? message : "";
   }
 
-  /** Fork: a stream chunk that reports an error (alongside choices or not), or a choice that finished with "error". */
-  private static throwOnStreamError(parsed: Record<string, unknown>, context: string): void {
-    const choices = Array.isArray(parsed.choices) ? (parsed.choices as { finish_reason?: unknown }[]) : [];
-    const finishedWithError = choices.some((choice) => choice?.finish_reason === "error");
+  /**
+   * Fork: a stream chunk that reports an error (alongside choices or not), or, for the story reply, a choice that
+   * finished with "error". Side calls (`chatComplete`) get a bare "error" finish back as their finish reason, since
+   * their callers decide what it means (a summary that did not complete, the phone asking again).
+   */
+  private static throwOnStreamError(
+    parsed: Record<string, unknown>,
+    context: string,
+    { failOnErrorFinish = true }: { failOnErrorFinish?: boolean } = {},
+  ): void {
+    // A chunk with no choices is upstream's own case ("missing choices"), with its own message.
+    if (!Array.isArray(parsed.choices)) return;
+    const choices = parsed.choices as { finish_reason?: unknown }[];
+    const finishedWithError = failOnErrorFinish && choices.some((choice) => choice?.finish_reason === "error");
     if (parsed.error == null && !finishedWithError) return;
     const providerMessage = parsed.error != null ? OpenAIProvider.extractProviderErrorMessage(parsed) : "";
     throw new Error(
@@ -2747,7 +2757,7 @@ export class OpenAIProvider extends BaseLLMProvider {
         streamUsage = OpenAIProvider.extractChatCompletionsUsage(parsed.usage as ChatCompletionsUsagePayload, options);
       }
 
-      OpenAIProvider.throwOnStreamError(parsed, "chatComplete()");
+      OpenAIProvider.throwOnStreamError(parsed, "chatComplete()", { failOnErrorFinish: false });
       if (!Array.isArray(parsed.choices)) {
         const providerMessage = OpenAIProvider.extractProviderErrorMessage(parsed);
         if (providerMessage) {

@@ -8,7 +8,8 @@
 // Thought bubbles (<thought>) are a character's private thoughts, not events, so they go too, and
 // the Braille blanks a Gemini jailbreak writes for spaces become real spaces.
 
-const SCRATCH_TAGS = /<(margin_notes|story_ledger|authors_note|thought|think|thinking|knows)\b[^>]{0,2000}>[\s\S]*?<\/\1>/gi;
+const SCRATCH_TAGS =
+  /<(margin_notes|story_ledger|authors_note|thought|think|thinking|knows)\b[^>]{0,2000}>[\s\S]*?<\/\1>/gi;
 const BRAILLE_BLANK = /[\u2800\u2420\u2423]/g;
 const GFX_BLOCK = /<!--\s{0,8}GFX_START\s{0,8}-->[\s\S]*?<!--\s{0,8}GFX_END\s{0,8}-->/gi;
 

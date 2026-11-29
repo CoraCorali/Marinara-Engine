@@ -28,6 +28,7 @@ import {
 } from "../../hooks/use-fork-chapters";
 import { FORK_BAR_PILL_CLASS, FORK_BAR_PILL_IDLE_CLASS } from "../../lib/fork/bar-pill";
 import { cn } from "../../lib/utils";
+import { showConfirmDialog } from "../../lib/app-dialogs";
 import { useUIStore } from "../../stores/ui.store";
 import { HelpTooltip } from "../ui/HelpTooltip";
 import { Modal } from "../ui/Modal";
@@ -135,11 +136,11 @@ export function ForkChapterPill({
               type="button"
               className={cn(SOFT_BUTTON, QUIET_SOFT)}
               disabled={busy || ending || reopen.isPending}
-              onClick={() => {
-                if (
-                  !window.confirm(localizeUi("ui.chat.forkchapters.continueConfirm", { number: lastFinished.number }))
-                )
-                  return;
+              onClick={async () => {
+                const confirmed = await showConfirmDialog({
+                  message: localizeUi("ui.chat.forkchapters.continueConfirm", { number: lastFinished.number }),
+                });
+                if (!confirmed) return;
                 setOpen(false);
                 reopen.mutate();
               }}
@@ -329,8 +330,9 @@ export function ForkChapterFold({
                 type="button"
                 className={cn(SOFT_BUTTON, chapter.stale ? PRIMARY_SOFT : QUIET_SOFT, "min-h-8 px-3 text-[0.75rem]")}
                 disabled={rewrite.isPending}
-                onClick={() => {
-                  if (!window.confirm(localizeUi("ui.chat.forkchapters.rewriteConfirm"))) return;
+                onClick={async () => {
+                  if (!(await showConfirmDialog({ message: localizeUi("ui.chat.forkchapters.rewriteConfirm") })))
+                    return;
                   rewrite.mutate({ id: chapter.id, debugMode });
                 }}
               >

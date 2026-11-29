@@ -211,6 +211,21 @@ export const CHAT_PRESET_EXCLUDED_METADATA_KEYS: readonly string[] = [
   // A Music DJ folder on this device (#8901) or Game Assets music subfolder (#8916) chosen for this one chat.
   "customMusicExternalFolder",
   "customMusicGameAssetsFolder",
+  // Fork: each story's own phone (its settings, contacts, texts waiting to arrive, calls, written phones), the
+  // recap of its earliest chapters, the persona's look today, and the weather picked and the season looked up for
+  // it. Applying a profile must neither copy them into another story nor replace them in this one.
+  "forkPhone",
+  "forkPhoneQueue",
+  "forkPhoneRuns",
+  "forkPhoneLog",
+  "forkPhoneCall",
+  "forkPhoneReachable",
+  "forkPhonePeeks",
+  "forkPhoneWritten",
+  "forkChaptersEarlier",
+  "forkPersonaToday",
+  "forkWeather",
+  "forkSeason",
 ] as const;
 
 /**

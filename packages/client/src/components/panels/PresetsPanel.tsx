@@ -696,7 +696,9 @@ export function PresetsPanel() {
           try {
             // Fork: wait out the server's request limit instead of skipping the rest of the pack.
             await retryWhenRateLimited(
-              () => importRegexScript.mutateAsync(normalized),
+              async () => {
+                await importRegexScript.mutateAsync(normalized);
+              },
               () => setRegexImportWarning(localizeUi("ui.regex.importWaitingForServer")),
             );
             imported++;

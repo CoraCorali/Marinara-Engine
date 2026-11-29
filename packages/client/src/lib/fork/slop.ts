@@ -184,9 +184,7 @@ const isBlank = (char: string) => BLANK.test(char);
  */
 function phrasePattern(phrase: string): string {
   // Either spelling in the list matches both: a phone's smart punctuation types the curly one.
-  return escapeRegExp(phrase.trim())
-    .replace(/['’]/g, "['’]")
-    .replace(/\s+/g, `${BLANK_CLASS}+`);
+  return escapeRegExp(phrase.trim()).replace(/['’]/g, "['’]").replace(/\s+/g, `${BLANK_CLASS}+`);
 }
 
 /**

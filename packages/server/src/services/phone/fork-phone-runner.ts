@@ -282,7 +282,17 @@ export function createPhoneRunner(db: DB) {
   }
 
   async function saveState(chatId: string, state: PhoneRunState) {
-    await chats.patchMetadata(chatId, () => phoneRunMetadata(state));
+    const run = phoneRunMetadata(state);
+    // Keys written out so upstream's metadata-ownership sweep can read them (all under the fork's
+    // reserved "fork" namespace).
+    await chats.patchMetadata(chatId, () => ({
+      forkPhonePeeks: run.forkPhonePeeks,
+      forkPhoneQueue: run.forkPhoneQueue,
+      forkPhoneRuns: run.forkPhoneRuns,
+      forkPhoneLog: run.forkPhoneLog,
+      forkPhoneCall: run.forkPhoneCall,
+      forkPhoneReachable: run.forkPhoneReachable,
+    }));
   }
 
   /** Someone answers your texts in your conversation with them, when your text is the newest. */
