@@ -222,10 +222,27 @@ upstream expects that instruction to stay last.
 - **Every way a chat is deleted clears its board and relationships**, including deleting a chat with all its
   branches, which used to leave them behind.
 
+### Synced with Marinara 2.5.3 (2026-11-29)
+
+Merged upstream main (v2.5.3 and the README hotfix after it). Seven files conflicted:
+
+- `generate.routes.ts` and `retry-agents-route.ts`: upstream moved the agent result handling (choices, World
+  State and the trackers) out of both routes into `services/generation/agent-result-effects/`. The fork's two
+  additions moved with it: the choices remember which agent made them (`cyoa-choices.ts`), and the
+  relationship agent is now one shared effect (`agent-result-effects/fork-bonds.ts`) that both a reply and a
+  re-roll use. Board pins and the outfit still share the image budget beside upstream's new emoji pictures.
+- `marinara.importer.ts`: updating a preset in place also carries upstream's new game story settings.
+- `prompts.routes.ts`, `ImportPresetModal.tsx`, `chats.storage.ts`: both sides kept.
+- `CyoaChoices.tsx` and `ChatInput.tsx`: upstream swapped its spinner icon for a shared `Spinner`; the fork's
+  larger buttons stay.
+
+Upstream now wants regression tests in area folders, so the fork's tests moved to `scripts/regressions/fork/`
+(added as an area in `check-regression-layout.mjs`).
+
 ## Upstream files touched
 
 Fork-only code lives in `packages/client/src/lib/fork/`, `packages/server/src/services/import/fork/`
-and `scripts/regressions/fork-*.regression.ts`.
+and `scripts/regressions/fork/`.
 Edits to upstream files are marked with a `Fork:` comment.
 
 | File | Why |
