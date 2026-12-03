@@ -214,6 +214,10 @@ export const CHECK_FIXES: Record<string, { name: string; fix: string }> = {
     name: "No grading",
     fix: "The narration or a line grades what was said (it wasn't a question, the words landed, he meant it). Cut the grading and let the line and the reaction stand on their own.",
   },
+  ownership: {
+    name: "Ownership isn't an argument",
+    fix: 'Someone claims a place or thing as theirs mid-argument ("in my own house", "under my roof"). Both people already know it\'s theirs, so cut the claim and let the line go after what the other person did; authority shows in what they do next. Keep the rest of the line in their voice.',
+  },
   noEcho: {
     name: "No echo",
     fix: "It hands back the writer's own words from their last turn. Keep what happens, told in fresh words of this story's own, without repeating the writer's phrasing or restating what their character did.",
@@ -256,9 +260,19 @@ export function validAutoFixPassages(reply: string, passages: readonly AutoFixPa
 const NOT_STORY_BLOCK =
   /<(scene_header|margin_notes|story_ledger|authors_note|author_note|thought|think|thinking)\b[^>]{0,2000}>[\s\S]*?<\/\1>\s*/gi;
 
-/** The marked reply as the editor reads it: the story alone, cut down around the first mark if long. */
+/**
+ * The marked reply as the editor reads it: the story alone, cut down around the first mark if long.
+ * A notes block with a marked thought in it keeps just its marked rows, so the editor sees the
+ * thought it is fixing and nothing else of the notes.
+ */
 function storyContext(marked: string): string {
-  const story = marked.replace(NOT_STORY_BLOCK, "").trim();
+  const story = marked
+    .replace(NOT_STORY_BLOCK, (block) => {
+      if (!block.includes(FIX_PART_OPEN)) return "";
+      const rows = block.split("\n").filter((row) => row.includes(FIX_PART_OPEN));
+      return `<margin_notes>\n${rows.join("\n")}\n</margin_notes>\n\n`;
+    })
+    .trim();
   if (story.length <= MAX_REPLY_CHARS) return story;
   const from = Math.max(0, Math.min(story.indexOf(FIX_PART_OPEN) - 2000, story.length - MAX_REPLY_CHARS));
   return `${from > 0 ? "…" : ""}${story.slice(from, from + MAX_REPLY_CHARS)}${from + MAX_REPLY_CHARS < story.length ? "…" : ""}`;
@@ -290,6 +304,7 @@ export function buildAutoFixMessages(request: AutoFixRequest): Array<{ role: "sy
     "",
     "- Everything outside the markers stays exactly as it is. Change as little as it takes: fix the named problem with plain, specific words that fit this moment and keep the rest of the sentence.",
     "- This applies to narration and dialogue alike. In a line of dialogue, the fix is what this speaker would actually say.",
+    "- A marked sentence inside <margin_notes> is a character's private thought from the writer's planning notes, in their own voice. Rewrite it as that thought: one line, inside its own pair of quotation marks, with no quotation marks or \"|\" inside it.",
     ...lineEditorRules(writer, avoid),
     "",
     'Return one <fix n="number">rewritten sentence</fix> for each marked sentence, in order, and nothing else: no markers, no notes and no explanation.',

@@ -494,3 +494,61 @@ assert.deepEqual(
 );
 assert.deepEqual(readSlopScanReply("<none/>"), []);
 console.log("fork fix part, pattern checks and the editor's read: ok");
+
+// ── Ownership isn't an argument, and the thoughts on the notes' rows ──
+const { notesThoughts, keepsNotesShape, fixableOnly } = await import("../../../packages/client/src/lib/fork/slop.js");
+const ownKinds = (text: string) => findShapeMatches(text, ["ownership"]).map((match) => match.issue.text);
+assert.deepEqual(ownKinds('"Not in my own damn house, Kyli."'), ["in my own damn house"]);
+assert.deepEqual(ownKinds("*Under my roof, she gonna act like that.*"), ["Under my roof"], "a thought counts");
+assert.deepEqual(ownKinds('"My house, my rules."'), ["My house, my rules"]);
+assert.deepEqual(ownKinds("Somebody started picking apart Jason in her own bedroom."), [
+  "picking apart Jason in her own bedroom",
+]);
+// Where someone is, said plainly, is not the flex.
+assert.deepEqual(ownKinds("He slept in his own bed."), []);
+assert.deepEqual(ownKinds("Three hours in his own bed had done what the couch couldn't."), []);
+assert.deepEqual(ownKinds('"I\'m sleeping in my bed."'), []);
+assert.deepEqual(ownKinds('"We got our own water heater."'), []);
+
+// A real stored notes block: Braille blanks for spaces, one thought per row.
+const notesReply = [
+  '<margin_notes\u2800colors="CHERRY">',
+  "✎\u2800Between\u2800the\u2800lines",
+  "·\u2800Vee:\u2800\"Aight,\u2800cool.\u2800Tell\u2800me\u2800to\u2800be\u2800quiet\u2800in\u2800my\u2800own\u2800bedroom.\u2800I\u2800ain't\u2800sayin'\u2800another\u2800word.\"",
+  '· Dee: took it as a joke | "Vee quiet as hell." | amused',
+  "✎ Next moves",
+  "· Vee: in my own house, he says nothing",
+  "</margin_notes>",
+  'He kicked the door shut. "Not in my own house," he said.',
+].join("\n");
+const rows = notesThoughts(notesReply).map((range: { start: number; end: number }) =>
+  notesReply.slice(range.start, range.end),
+);
+assert.equal(rows.length, 2, "both row shapes are read, and only the quoted thought on each");
+assert.ok(rows[0]!.startsWith('"Aight') && rows[0]!.endsWith('word."') && rows[1] === '"Vee quiet as hell."');
+assert.ok(!fixableOnly(notesReply).includes("Next") && fixableOnly(notesReply).includes("Vee quiet as hell"));
+const notesPassages = autoFixPassages(notesReply, [], { checks: ["ownership"] });
+assert.deepEqual(
+  notesPassages.map((passage: { start: number; end: number }) => notesReply.slice(passage.start, passage.end)),
+  [rows[0], '"Not in my own house," he said.'],
+  "a notes thought is fixed whole, quotes included; the Next moves row is never touched",
+);
+assert.ok(keepsNotesShape('"a. b."', '"a, b."'));
+assert.ok(!keepsNotesShape('"a. b."', '"a | b."'), "a bar would split the row");
+assert.ok(!keepsNotesShape('"a. b."', '"a.\nb."'), "a line break would split the row");
+assert.ok(!keepsNotesShape('"a"', "a"), "the quotes stay");
+assert.ok(!keepsNotesShape('"a"', '"he said "no""'), "no quotes inside");
+const [notesSystem, notesUser] = buildAutoFixMessages({
+  reply: notesReply,
+  passages: notesPassages.map((passage: { start: number; end: number; phrases: string[]; issues: unknown[] }) => ({
+    ...passage,
+  })),
+});
+assert.ok(notesSystem!.content.includes("private thought from the writer's planning notes"));
+assert.ok(notesUser!.content.includes("<margin_notes>\n·\u2800Vee:\u2800⟦1:"), "the marked row is shown");
+assert.ok(
+  !notesUser!.content.includes("Next moves") && !notesUser!.content.includes("Dee:"),
+  "nothing else of the notes",
+);
+assert.ok(notesUser!.content.includes("Ownership isn't an argument"));
+console.log("fork fix part, ownership and notes thoughts: ok");

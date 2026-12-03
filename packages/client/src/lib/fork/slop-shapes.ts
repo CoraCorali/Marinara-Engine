@@ -19,6 +19,7 @@ export const SLOP_CHECKS = [
   "noTherapistTalk",
   "noBriefing",
   "noGrading",
+  "ownership",
   "noEcho",
 ] as const;
 export type SlopCheck = (typeof SLOP_CHECKS)[number];
@@ -51,6 +52,10 @@ const AP = "['’]";
 export function plainBlanks(text: string): string {
   return text.replace(new RegExp(`${S}+`, "gu"), " ").trim();
 }
+
+/** The places and things people claim as theirs mid-argument ("in my own house"). */
+const OWNED_PLACES =
+  "house|home|room|bedroom|kitchen|bed|car|truck|place|space|yard|porch|bathroom|apartment|shop|office|bar|land|table|roof|building|church|spot|crib|living room|garage|backyard|business|restaurant";
 
 /** Shorthand for a pattern: a space in it matches any run of blanks, and ' either apostrophe. */
 function shape(source: string): RegExp {
@@ -197,6 +202,32 @@ const SHAPES: ReadonlyArray<{ check: SlopCheck; where: Where; pattern: RegExp }>
     check: "noGrading",
     where: "anywhere",
     pattern: shape(`\\b(?:that's|that was|it's|it was) (?:the )?(?:right|perfect) (?:thing|answer) to say\\b`),
+  },
+
+  // ── Ownership isn't an argument: "in my own house" as the point of a complaint ──
+  // In speech or a thought it is the flex. In narration "slept in his own bed" is just where he
+  // was, so narration only counts when the claim ends a sentence about being told off, talked back
+  // to or crossed ("...telling him no in his own bedroom.").
+  {
+    check: "ownership",
+    where: "dialogue",
+    pattern: shape(
+      `\\b(?:in|at|under|out of|into|inside|on) (?:my|our) own (?:damn |goddamn |fuckin' |fucking |fuckin |got-damn )?(?:${OWNED_PLACES})\\b`,
+    ),
+  },
+  {
+    check: "ownership",
+    where: "dialogue",
+    pattern: shape(
+      `\\b(?:under (?:my|our) roof|(?:my|our) house,? (?:my|our) rules|in (?:my|our) (?:damn |goddamn |fuckin' |fucking )?(?:house|home|kitchen)(?=${S}*[,.!?…"”*]))`,
+    ),
+  },
+  {
+    check: "ownership",
+    where: "narration",
+    pattern: shape(
+      `\\b(?:tell|telling|told|talk(?:ing|ed)? (?:to|back|down)|yell(?:ing|ed)?|cuss(?:ing|ed)?|disrespect(?:ing|ed)?|no|nobody|pick(?:ing|ed)? apart|question(?:ing|ed)?|boss(?:ing|ed)?|order(?:ing|ed)?|treat(?:ing|ed)?|call(?:ing|ed)?|curs(?:e|ing|ed)|mouth(?:ing|ed)? off)\\b[^.!?\\n"“”]{0,60}\\b(?:in|under) (?:his|her|their) own (?:damn |goddamn )?(?:${OWNED_PLACES})(?=${S}*[.!?…])`,
+    ),
   },
 ];
 

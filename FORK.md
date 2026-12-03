@@ -1310,6 +1310,17 @@ not to write.
   says "The reply is clean," and a pass cancelled mid-read no longer clears every toast on screen. A
   fix or editor's-read model that was deleted falls back to the chat's own model instead of failing
   every call.
+- **Ownership isn't an argument (same day).** An eleventh check catches the flex Jules sees most:
+  "in my own house," "in my own bedroom," "under my roof," "my house, my rules," "in my kitchen."
+  In speech and thoughts it always counts; in narration only when it ends a sentence about someone
+  being told off or crossed ("...telling him no in his own bedroom."), so "slept in his own bed"
+  is left alone. On her chats it found 7 sentences, all real.
+- **Notes thoughts are fixed too.** Most of those lines were in the "Between the lines" rows of the
+  margin notes, which the fixer used to skip, and the next reply reads the newest notes. The quoted
+  thought on each row (`· Vee: "..."` or `· Vee: took it as ... | "..." | ...`) is now fixable, whole
+  and with its quotes; the rest of the notes stays untouched. The fix model sees only the marked row,
+  and a rewrite that would break the row for the regex pack (a line break, a "|", quotes added or
+  lost) is not used and shows under **Not fixed**, without a Fix this part button.
 - **The preset was trimmed to match.** Undertow row 100 cut the rules the fixer now owns (Say what it
   is, Say it once, Joined lines, Plain rhetoric, Plain said, No therapist talk, No briefing, No grading,
   No echo) to one positive line each. The editor's read took over the parts no pattern catches (a fact

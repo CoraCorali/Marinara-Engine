@@ -329,7 +329,8 @@ export function replacePassage(stored: string, start: number, end: number, repla
 /**
  * Blocks a reply carries that are not the story: Undertow's header, notes and ledger, an author's
  * note, and thinking. Slop in them is never fixed automatically: the notes and ledger are trimmed
- * from older replies anyway, and a rewrite there could break the regex pack that draws them.
+ * from older replies anyway, and a rewrite there could break the regex pack that draws them. The one
+ * exception is the thought on a notes row, which keeps its shape (see notesThoughts).
  */
 const NOT_STORY_BLOCK =
   /<(scene_header|margin_notes|story_ledger|authors_note|author_note|thought|think|thinking)\b[^>]{0,2000}>[\s\S]*?<\/\1>/gi;
@@ -339,6 +340,47 @@ const HTML_TAG = /<\/?[A-Za-z][^<>]{0,2000}>/g;
 export function storyOnly(content: string): string {
   const blank = (match: string) => match.replace(/[^\n]/g, " ");
   return content.replace(NOT_STORY_BLOCK, blank).replace(HTML_TAG, blank);
+}
+
+/**
+ * The private thought on each "Between the lines" row of Undertow's margin notes, quotes included:
+ * `· Vee: took it as a dig | "Thought here." | tired`, or `· Vee: "Thought here."`. These are a
+ * character's own voice and the next reply reads them, so the fixer reaches them; the rest of the
+ * notes stays untouched. The shape matches the regex pack's thought split, with Braille blanks
+ * read as spaces.
+ */
+export function notesThoughts(content: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (const block of content.matchAll(/<margin_notes\b[^>]{0,2000}>([\s\S]*?)<\/margin_notes>/gi)) {
+    const inner = block[1] ?? "";
+    const innerStart = (block.index ?? 0) + block[0].indexOf(inner);
+    const line =
+      /^·[ \t\u2800\u2420\u2423]{0,3}[^:\n|]{1,40}:[ \t\u2800\u2420\u2423]{0,2}(?:took it as[^|\n]{0,300}?[ \t\u2800\u2420\u2423]{0,3}\|[ \t\u2800\u2420\u2423]{0,3})?(["“][^"”\n]{1,400}["”])/gm;
+    for (const match of inner.matchAll(line)) {
+      const start = innerStart + (match.index ?? 0) + match[0].length - match[1]!.length;
+      ranges.push({ start, end: start + match[1]!.length });
+    }
+  }
+  return ranges;
+}
+
+/** Story text plus the notes' thoughts, the rest blanked: everything the fixer may rewrite. */
+export function fixableOnly(content: string): string {
+  let text = storyOnly(content);
+  for (const { start, end } of notesThoughts(content)) {
+    text = `${text.slice(0, start)}${content.slice(start, end)}${text.slice(end)}`;
+  }
+  return text;
+}
+
+/**
+ * A rewrite of a notes thought has to keep the row's shape for the regex pack: one line, no "|",
+ * and its own pair of quotation marks with none inside.
+ */
+export function keepsNotesShape(original: string, rewrite: string): boolean {
+  const quotes = (text: string) => (text.match(/["“”]/g) ?? []).length;
+  const inner = rewrite.trim().replace(/^["“]|["”]$/g, "");
+  return !/[\n|]/.test(rewrite) && quotes(rewrite) === quotes(original) && !/["“”]/.test(inner);
 }
 
 /** Most sentences one automatic pass rewrites: what the server takes in one request. */
@@ -369,7 +411,7 @@ export function findReplyIssues(
   phrases: readonly string[],
   options: AutoFixOptions = {},
 ): IssueMatch[] {
-  const story = storyOnly(content);
+  const story = fixableOnly(content);
   const checks = options.checks ?? [];
   const found: IssueMatch[] = [
     ...findSlopMatches(story, phrases).map((match) => ({
@@ -430,7 +472,8 @@ export function autoFixPassages(
   phrases: readonly string[],
   options: AutoFixOptions = {},
 ): AutoFixPassagePlan[] {
-  const story = storyOnly(content);
+  const story = fixableOnly(content);
+  const thoughts = notesThoughts(content);
   const tags = [...content.matchAll(HTML_TAG)].map((tag) => ({
     start: tag.index ?? 0,
     end: (tag.index ?? 0) + tag[0].length,
@@ -458,6 +501,9 @@ export function autoFixPassages(
     // A match that ends on its own full stop ("Slow. Deliberate. Final.") ends its sentence there.
     const closes = matchEnd > matchStart && /[.!?…]/.test(story[matchEnd - 1]!) ? 1 : 0;
     let { start, end } = sentenceAround(story, matchStart, matchEnd - closes);
+    // A notes thought is fixed whole, quotes and all, so a rewrite can't strand half its quotes.
+    const thought = thoughts.find((range) => matchStart >= range.start && matchEnd <= range.end);
+    if (thought) ({ start, end } = thought);
     // Stop at the nearest tag either side, so a passage never holds one: a narration line glued to
     // the end of a dialogue span is fixed on its own, and the span is never handed to the model.
     for (const tag of tags) {
@@ -499,7 +545,7 @@ export function issuesLeft(
   const checks = [...new Set(flagged.map((issue) => issue.kind))].filter(
     (kind): kind is SlopCheck => kind !== "phrase" && kind !== "editor" && kind !== "noEcho",
   );
-  const story = storyOnly(replacePassage(original, swap.start, swap.end, swap.replacement));
+  const story = fixableOnly(replacePassage(original, swap.start, swap.end, swap.replacement));
   const from = swap.start;
   const to = swap.start + swap.replacement.length;
   return [

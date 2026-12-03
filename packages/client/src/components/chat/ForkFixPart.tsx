@@ -17,7 +17,9 @@ import {
   autoFixPassages,
   findSlopMatches,
   issuesLeft,
+  keepsNotesShape,
   locateEditorFlags,
+  notesThoughts,
   locatePassage,
   passageOccurrence,
   replacePassage,
@@ -90,7 +92,13 @@ interface AutoFixReview {
   /** Which fixes are in the reply right now. */
   kept: boolean[];
   /** Sentences that were flagged but left as they were, and why. */
-  missed: Array<{ start: number; end: number; phrases: string[]; issues: SlopIssue[]; reason: "tag" | "noAnswer" }>;
+  missed: Array<{
+    start: number;
+    end: number;
+    phrases: string[];
+    issues: SlopIssue[];
+    reason: "tag" | "noAnswer" | "notes";
+  }>;
 }
 
 /** The pattern checks that are on: every one the writer hasn't turned off. */
@@ -411,6 +419,7 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
         const answers = new Map(data.replacements.map((swap) => [swap.start, swap.replacement]));
         const swaps: AutoFixReview["swaps"] = [];
         const missed: AutoFixReview["missed"] = [];
+        const thoughts = notesThoughts(original);
         for (const passage of passages) {
           const replacement = answers.get(passage.start);
           const before = original.slice(passage.start, passage.end);
@@ -418,6 +427,11 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
             missed.push({ ...passage, reason: "noAnswer" });
           } else if (!sameTags(before, replacement)) {
             missed.push({ ...passage, reason: "tag" });
+          } else if (
+            thoughts.some((range) => passage.start >= range.start && passage.end <= range.end) &&
+            !keepsNotesShape(before, replacement)
+          ) {
+            missed.push({ ...passage, reason: "notes" });
           } else {
             swaps.push({
               ...passage,
@@ -957,24 +971,29 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
                       {localizeUi(
                         miss.reason === "tag"
                           ? "ui.chat.forkfix.reviewReasonTag"
-                          : "ui.chat.forkfix.reviewReasonNoAnswer",
+                          : miss.reason === "notes"
+                            ? "ui.chat.forkfix.reviewReasonNotes"
+                            : "ui.chat.forkfix.reviewReasonNoAnswer",
                       )}
                     </span>
                     <p className="whitespace-pre-wrap rounded-2xl border border-[rgba(255,150,30,0.6)] bg-[rgba(255,160,40,0.1)] px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-foreground">
                       {withoutTags(passage).trim()}
                     </p>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setReviewOpen(false);
-                        openFix(review.messageId, passage, null);
-                      }}
-                      className="flex min-h-9 items-center justify-center gap-2 self-start rounded-xl border-2 border-[var(--primary)] px-3 text-xs font-bold text-foreground disabled:opacity-50"
-                    >
-                      <WandSparkles size="0.75rem" />
-                      {localizeUi("ui.chat.forkfix.fixThisPart")}
-                    </button>
+                    {/* A hand fix has no row-shape check, so a notes thought isn't offered one. */}
+                    {miss.reason !== "notes" && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setReviewOpen(false);
+                          openFix(review.messageId, passage, null);
+                        }}
+                        className="flex min-h-9 items-center justify-center gap-2 self-start rounded-xl border-2 border-[var(--primary)] px-3 text-xs font-bold text-foreground disabled:opacity-50"
+                      >
+                        <WandSparkles size="0.75rem" />
+                        {localizeUi("ui.chat.forkfix.fixThisPart")}
+                      </button>
+                    )}
                   </li>
                 );
               })}
