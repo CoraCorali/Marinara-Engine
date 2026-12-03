@@ -1,4 +1,12 @@
 // Fork feature: the slop highlighter and Fix this part (see FORK.md).
+import {
+  findEchoMatches,
+  findShapeMatches,
+  plainBlanks,
+  type IssueMatch,
+  type SlopCheck,
+  type SlopIssue,
+} from "./slop-shapes";
 
 /**
  * Undertow's word list, moved here from the preset's Hard Lines so there is one master list: the
@@ -336,41 +344,159 @@ export function storyOnly(content: string): string {
 /** Most sentences one automatic pass rewrites: what the server takes in one request. */
 export const MAX_AUTO_FIX_PASSAGES = 12;
 
+/** What an automatic pass looks for besides the phrase list. */
+export interface AutoFixOptions {
+  /** The pattern checks that are on. */
+  checks?: readonly SlopCheck[];
+  /** The writer's turn the reply answered, for the echo check. */
+  previousTurn?: string | null;
+  /** What the editor's read flagged, already placed in the reply (see locateEditorFlags). */
+  editor?: readonly IssueMatch[];
+}
+
+export interface AutoFixPassagePlan {
+  start: number;
+  end: number;
+  /** The listed phrases in it, which the server's slop retry checks again. */
+  phrases: string[];
+  /** Everything it was flagged for, listed phrases included, each with what tripped it. */
+  issues: SlopIssue[];
+}
+
+/** Every problem in the story text of a reply: listed phrases, pattern checks, echoes and the editor's flags. */
+export function findReplyIssues(
+  content: string,
+  phrases: readonly string[],
+  options: AutoFixOptions = {},
+): IssueMatch[] {
+  const story = storyOnly(content);
+  const checks = options.checks ?? [];
+  const found: IssueMatch[] = [
+    ...findSlopMatches(story, phrases).map((match) => ({
+      start: match.start,
+      end: match.end,
+      issue: { kind: "phrase" as const, text: plainBlanks(match.phrase) },
+    })),
+    ...findShapeMatches(
+      story,
+      checks.filter((check) => check !== "noEcho"),
+    ),
+    ...(checks.includes("noEcho") ? findEchoMatches(story, options.previousTurn) : []),
+    ...(options.editor ?? []),
+  ];
+  return found.sort((left, right) => left.start - right.start || right.end - left.end);
+}
+
 /**
- * The sentences an automatic fix rewrites: each one holding a listed phrase in the story text,
- * merged where two phrases share a sentence, never reaching into a notes block. Sentence edges are
- * found with tags blanked out, then cut back to the nearest tag either side, so no passage holds a
- * tag at all (sameTags still refuses a rewrite that adds one).
+ * Where each sentence the editor quoted sits in the reply, found in the story text the way a
+ * passage picked on screen is (markup and curly quotes don't matter). A quote that isn't there, or
+ * that sits in a notes block, is dropped.
+ */
+export function locateEditorFlags(
+  content: string,
+  flags: ReadonlyArray<{ quote: string; rule?: string; note?: string }>,
+): IssueMatch[] {
+  const story = storyOnly(content);
+  const matches: IssueMatch[] = [];
+  for (const flag of flags) {
+    const quote = (flag.quote ?? "").trim();
+    if (quote.length < 3) continue;
+    const found = locatePassage(story, quote);
+    if (!found || !story.slice(found.start, found.end).trim()) continue;
+    matches.push({
+      ...found,
+      issue: {
+        kind: "editor",
+        text: quote,
+        rule: flag.rule?.trim() || undefined,
+        note: flag.note?.trim() || undefined,
+      },
+    });
+  }
+  return matches;
+}
+
+const issueKey = (issue: SlopIssue) => `${issue.kind}:${issue.text.toLocaleLowerCase()}`;
+
+/**
+ * The sentences an automatic fix rewrites: each one holding a problem in the story text, merged
+ * where two problems share a sentence, never reaching into a notes block. Sentence edges are found
+ * with tags blanked out, then cut back to the nearest tag either side, so no passage holds a tag at
+ * all (sameTags still refuses a rewrite that adds one). A match that crosses a tag (an echo or an
+ * editor's quote running from speech into narration) is split at the tag into its parts.
  */
 export function autoFixPassages(
   content: string,
   phrases: readonly string[],
-): Array<{ start: number; end: number; phrases: string[] }> {
+  options: AutoFixOptions = {},
+): AutoFixPassagePlan[] {
   const story = storyOnly(content);
   const tags = [...content.matchAll(HTML_TAG)].map((tag) => ({
     start: tag.index ?? 0,
     end: (tag.index ?? 0) + tag[0].length,
   }));
-  const passages: Array<{ start: number; end: number; phrases: string[] }> = [];
-  for (const match of findSlopMatches(story, phrases)) {
-    let { start, end } = sentenceAround(story, match.start, match.end);
+  const pieces: IssueMatch[] = [];
+  for (const match of findReplyIssues(content, phrases, options)) {
+    let from = match.start;
+    for (const tag of tags) {
+      if (tag.start >= match.end) break;
+      if (tag.end <= from) continue;
+      if (story.slice(from, tag.start).trim()) pieces.push({ ...match, start: from, end: tag.start });
+      from = tag.end;
+    }
+    if (story.slice(from, match.end).trim()) pieces.push({ ...match, start: from, end: match.end });
+  }
+  pieces.sort((left, right) => left.start - right.start || right.end - left.end);
+
+  const passages: AutoFixPassagePlan[] = [];
+  for (const match of pieces) {
+    // Trim the match itself first, so a quote that ends on a blank doesn't reach the next sentence.
+    let matchStart = match.start;
+    let matchEnd = match.end;
+    while (matchStart < matchEnd && isBlank(story[matchStart]!)) matchStart += 1;
+    while (matchEnd > matchStart && isBlank(story[matchEnd - 1]!)) matchEnd -= 1;
+    // A match that ends on its own full stop ("Slow. Deliberate. Final.") ends its sentence there.
+    const closes = matchEnd > matchStart && /[.!?…]/.test(story[matchEnd - 1]!) ? 1 : 0;
+    let { start, end } = sentenceAround(story, matchStart, matchEnd - closes);
     // Stop at the nearest tag either side, so a passage never holds one: a narration line glued to
     // the end of a dialogue span is fixed on its own, and the span is never handed to the model.
     for (const tag of tags) {
-      if (tag.end <= match.start) start = Math.max(start, tag.end);
-      else if (tag.start >= match.end) end = Math.min(end, tag.start);
+      if (tag.end <= matchStart) start = Math.max(start, tag.end);
+      else if (tag.start >= matchEnd) end = Math.min(end, tag.start);
     }
     while (start < end && isBlank(story[start]!)) start += 1;
     while (end > start && isBlank(story[end - 1]!)) end -= 1;
+    if (end <= start) continue;
     const last = passages[passages.length - 1];
     if (last && start <= last.end) {
       last.end = Math.max(last.end, end);
-      last.phrases.push(match.phrase);
+      if (!last.issues.some((issue) => issueKey(issue) === issueKey(match.issue))) last.issues.push(match.issue);
+      if (match.issue.kind === "phrase") last.phrases.push(match.issue.text);
       continue;
     }
-    passages.push({ start, end, phrases: [match.phrase] });
+    passages.push({
+      start,
+      end,
+      phrases: match.issue.kind === "phrase" ? [match.issue.text] : [],
+      issues: [match.issue],
+    });
   }
   return passages.slice(0, MAX_AUTO_FIX_PASSAGES);
+}
+
+/**
+ * What a rewrite still has of the problems its sentence was flagged for: listed phrases, and the
+ * pattern checks that flagged it (an echo or an editor's flag can't be re-checked on one sentence).
+ */
+export function issuesLeft(rewrite: string, phrases: readonly string[], flagged: readonly SlopIssue[]): SlopIssue[] {
+  const checks = [...new Set(flagged.map((issue) => issue.kind))].filter(
+    (kind): kind is SlopCheck => kind !== "phrase" && kind !== "editor" && kind !== "noEcho",
+  );
+  const text = storyOnly(rewrite);
+  return [
+    ...findSlopMatches(text, phrases).map((match) => ({ kind: "phrase" as const, text: plainBlanks(match.phrase) })),
+    ...findShapeMatches(text, checks).map((match) => match.issue),
+  ];
 }
 
 /** The HTML tags in a stretch of text, in order. A rewrite that changes them is not used. */

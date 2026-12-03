@@ -1267,6 +1267,41 @@ On this branch (through `main`), the rest of what it took:
 - Upstream guards kept green: the phone writes its run state with its keys spelled out (the metadata-ownership
   sweep), and the regex imports keep the call upstream's import check looks for.
 
+### The slop fixer owns all the slop (2026-12-03)
+
+The fixer used to rewrite only sentences holding a listed phrase. Now it finds and rewrites every
+kind of slop, in narration and dialogue alike, so the preset can stop carrying long lists of what
+not to write.
+
+- **Pattern checks.** Ten checks catch sentence shapes a phrase list can't, each named after the
+  Undertow rule it enforces: Say what it is ("not anger, but grief", "It wasn't fear. It was
+  hunger."), Say it once (bare "really", "truly", "genuinely"), Joined lines (stubs like "Slow.
+  Deliberate. Final."), No em dashes, Plain rhetoric ("the size of him", "a kind of", "a specific
+  kind of tired"), Plain said (a voice described after a line, "said softly"), No therapist talk,
+  No briefing (announcing the point, buddy nicknames), No grading ("It wasn't a question.", "the
+  words landed", "and he meant it"), and No echo (five or more of the writer's own words handed back,
+  read through a change of person and verb ending). Each check fires only where its rule applies:
+  "really" and stubs are fine in speech, a briefing only counts in speech. They were run over the
+  Elias, Vee and Charles chats and tightened until the hits were real ones. The checks show as
+  chips in the Slop panel and each can be turned off. The highlighter marks their hits too (all but
+  the echo check, which needs the writer's turn).
+- **The editor's read.** With it on (the default), a second model reads each finished reply first
+  and flags what no list or pattern can catch: a narrator explaining a gesture, therapy talk in new
+  words, a line written to be quoted, a tagline ending, a reaction bigger than what happened, a line
+  that doesn't sound like its speaker. It quotes each sentence with the rule it breaks and a short
+  note, and those go into the same fix call as everything else (`/fork-fix/scan`). It has its own
+  **Model for the editor's read** picker (the fix model by default). If the read fails, the pass
+  goes on with the list and the checks.
+- **Every fix knows what is wrong.** Each marked sentence is listed with its problems, and the fix
+  model gets a short key, in the preset's own wording, for only the kinds in play. Review shows the
+  same labels for each change ("Say what it is (“wasn't anger, but”)", "Editor, No taglines: ends on
+  a vow"), and "Still has" re-checks a rewrite for the shapes it was flagged for.
+- **Dialogue fixes keep the speaker's voice.** Every fix, automatic or by hand, now reads each
+  speaker's newest voice line from the story ledger's Notebook ("Vee's voice | …") next to their
+  card, and is told a fixed line never comes out more polished or gentler than the speaker.
+- Matched text shows with plain spaces in labels, and the editor reads plain spaces, even when the
+  reply uses Braille blanks.
+
 ## Upstream files touched
 
 Fork-only code lives in `packages/client/src/lib/fork/`, `Fork*` components, `packages/shared/src/features/fork-bond-shapes.ts`, `packages/server/src/services/import/fork/`

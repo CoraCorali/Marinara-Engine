@@ -255,7 +255,7 @@ const [autoSystem, autoUser] = buildAutoFixMessages({
 });
 assert.ok(autoUser!.content.includes("⟦1:Vee slid his cock out of her clutching heat with a wet sound.⟧"));
 assert.ok(autoUser!.content.includes("⟦3:His breath hitched.⟧"));
-assert.ok(autoUser!.content.includes('4: "jaw tightened"'), "each passage names its phrases");
+assert.ok(autoUser!.content.includes('4: stock phrase "jaw tightened"'), "each passage names its phrases");
 assert.ok(!autoUser!.content.includes("margin_notes") && !autoUser!.content.includes("story_ledger"));
 assert.ok(autoSystem!.content.includes("HTML tag") && autoSystem!.content.includes("plain explicit words"));
 assert.ok(autoSystem!.content.includes("Never write dialogue, thoughts or actions for Kyli"));
@@ -297,3 +297,178 @@ import { FIX_CALL_OPTIONS } from "../../../packages/server/src/services/generati
 assert.ok(FIX_CALL_OPTIONS.maxTokens >= 8192 && FIX_CALL_OPTIONS.reasoningEffort === "low");
 assert.ok(autoSystem!.content.includes("The thing stays and the word goes"), "real-thing words get another name");
 console.log("fork fix part, automatic pass: ok");
+
+// ── The fixer's pattern checks, echo check, editor's read and voice lines ──
+const { SLOP_CHECKS, findShapeMatches, findEchoMatches, dialogueMask } =
+  await import("../../../packages/client/src/lib/fork/slop-shapes.js");
+const { issuesLeft, locateEditorFlags } = await import("../../../packages/client/src/lib/fork/slop.js");
+const {
+  CHECK_FIXES,
+  buildSlopScanMessages,
+  readSlopScanReply,
+  voiceLinesFrom,
+  buildFixPartMessages: buildPart,
+} = await import("../../../packages/server/src/services/generation/fork-fix-part.js");
+
+const shapeKinds = (text: string) => findShapeMatches(text, SLOP_CHECKS).map((match) => match.issue.kind);
+// Each check fires on its shape...
+assert.deepEqual(shapeKinds("It wasn't anger, but grief."), ["sayWhatItIs"]);
+assert.deepEqual(shapeKinds("It wasn't fear. It was hunger."), ["sayWhatItIs"]);
+assert.deepEqual(shapeKinds("Less a kiss than a claim."), ["sayWhatItIs"]);
+assert.deepEqual(shapeKinds("He really wanted it."), ["sayItOnce"]);
+assert.deepEqual(shapeKinds("Slow. Deliberate. Final."), ["joinedLines"]);
+assert.deepEqual(shapeKinds("He stopped — then went on."), ["noEmDashes"]);
+assert.deepEqual(shapeKinds("The size of him filled the door."), ["plainRhetoric"]);
+assert.deepEqual(shapeKinds('"Come here," he said, his voice low.'), ["plainSaid"]);
+assert.deepEqual(shapeKinds('"Come here," he said softly.'), ["plainSaid"]);
+assert.deepEqual(shapeKinds('"You\'re safe now," he said.'), ["noTherapistTalk"]);
+assert.deepEqual(shapeKinds('"Here\'s the thing, kiddo."'), ["noBriefing", "noBriefing"]);
+assert.deepEqual(shapeKinds("It wasn't a question. And he meant it."), ["noGrading", "noGrading"]);
+// ...and stays quiet on ordinary sentences that look like it.
+assert.deepEqual(shapeKinds("He did not look up, but his jaw tightened."), [], "a negated action is not the shape");
+assert.deepEqual(shapeKinds("She was not hungry, but she ate."), [], "a concession with its own subject is fine");
+assert.deepEqual(shapeKinds('"I really do," she said.'), [], '"really" in speech is how people talk');
+assert.deepEqual(shapeKinds('"No. Stop. Please."'), [], "stubs in speech are breath, not rhythm");
+assert.deepEqual(shapeKinds("He nodded. She left the room after that."), []);
+// Misfires found on real chats, kept quiet.
+assert.deepEqual(shapeKinds("He wasn't completely clueless, but hearing it put like that stung."), []);
+assert.deepEqual(shapeKinds("\"I'm not gonna physically stop you, but if she starts, I'm out.\""), []);
+assert.deepEqual(
+  shapeKinds("The smell of her vanilla lotion sat in the air."),
+  [],
+  '"of her" + a noun is the thing itself',
+);
+assert.deepEqual(shapeKinds("The weight of her pressed into his lap."), ["plainRhetoric"]);
+assert.deepEqual(
+  shapeKinds("He tilted it so he could actually see her face."),
+  [],
+  '"actually" marking a turn is fine',
+);
+assert.deepEqual(shapeKinds('"You\'re safe with us for at least an hour," Mook said.'), []);
+assert.deepEqual(findShapeMatches("He really did.", []), [], "checks that are off never fire");
+assert.deepEqual([...dialogueMask('a "b" c')], [0, 0, 1, 1, 1, 0, 0], "quotes mark speech");
+assert.ok(dialogueMask('"open\n\nnext').at(-1) === 0, "a blank line ends a stray quote");
+
+// The echo check sees the writer's words through a change of person and verb ending.
+const echoed = findEchoMatches(
+  "She sets her keys down on the counter and stares at him.",
+  "I set my keys down on the counter, tired.",
+);
+assert.equal(echoed.length, 1);
+assert.equal(echoed[0]!.issue.text, "She sets her keys down on the counter");
+assert.deepEqual(
+  findEchoMatches("I don't know what you mean.", "I don't know what you want."),
+  [],
+  "filler is no echo",
+);
+assert.deepEqual(findEchoMatches("anything", null), []);
+assert.deepEqual(
+  findEchoMatches("He looked at the side of her face.", "She pressed the side of her face to the pillow."),
+  [],
+  "a stock phrase both happened to use is no echo",
+);
+
+// One reply, every kind: each passage carries what it was flagged for, notes are never touched,
+// an editor's quote that isn't in the reply is dropped, and a match ending on a full stop stays
+// in its own sentence.
+const mixed = [
+  "<scene_header>It wasn't a question.</scene_header>He set his keys down on the counter. It wasn't anger, but grief.",
+  '<span style="color:red">"You\'re safe now," he said.</span> His voice low and rough, a mix of things.',
+  "Slow. Deliberate. Final. She laughed like the room was alive.",
+].join("\n\n");
+const flagged = locateEditorFlags(mixed, [
+  { quote: "She laughed like the room was alive.", rule: "Plain rhetoric", note: "the room acts alive" },
+  { quote: "never in the reply", rule: "No grading" },
+  { quote: "It wasn't a question.", rule: "No grading" },
+]);
+assert.equal(flagged.length, 1, "quotes from the notes or nowhere are dropped");
+const mixedPassages = autoFixPassages(mixed, ["a mix of"], {
+  checks: SLOP_CHECKS,
+  previousTurn: "I set my keys down on the counter.",
+  editor: flagged,
+});
+assert.deepEqual(
+  mixedPassages.map((passage) => [
+    mixed.slice(passage.start, passage.end),
+    passage.issues.map((issue: { kind: string }) => issue.kind),
+  ]),
+  [
+    ["He set his keys down on the counter.", ["noEcho"]],
+    ["It wasn't anger, but grief.", ["sayWhatItIs"]],
+    ['"You\'re safe now," he said.', ["noTherapistTalk"]],
+    ["His voice low and rough, a mix of things.", ["plainSaid", "phrase"]],
+    ["Slow. Deliberate. Final.", ["joinedLines"]],
+    ["She laughed like the room was alive.", ["editor"]],
+  ],
+);
+assert.deepEqual(mixedPassages[3]!.phrases, ["a mix of"], "phrases still travel for the server's retry");
+assert.equal(autoFixPassages(mixed, []).length, 0, "no list and no checks finds nothing");
+assert.deepEqual(
+  issuesLeft("It was grief, not anger, but fine. A mix of it.", ["a mix of"], [{ kind: "sayWhatItIs", text: "x" }]).map(
+    (issue: { kind: string }) => issue.kind,
+  ),
+  ["phrase", "sayWhatItIs"],
+  "the review re-checks a rewrite for its own problems",
+);
+
+// The rewrite request names each problem and explains only the kinds in play.
+const mixedAsked = mixedPassages.map((passage) => ({
+  start: passage.start,
+  end: passage.end,
+  phrases: passage.phrases,
+  issues: passage.issues,
+}));
+const [mixedSystem, mixedUser] = buildAutoFixMessages({
+  reply: mixed,
+  passages: mixedAsked,
+  avoid: ["a mix of"],
+  writerName: "Kyli",
+  voices: ["Vee: short, flat, dodges with a joke"],
+});
+assert.ok(mixedSystem!.content.includes("narration and dialogue alike"));
+assert.ok(mixedUser!.content.includes('2: Say what it is ("wasn\'t anger, but")'));
+assert.ok(mixedUser!.content.includes('4: Plain said ("His voice low"); stock phrase "a mix of"'));
+assert.ok(mixedUser!.content.includes("6: editor's note, Plain rhetoric: the room acts alive"));
+assert.ok(mixedUser!.content.includes(`- ${CHECK_FIXES.joinedLines!.name}: ${CHECK_FIXES.joinedLines!.fix}`));
+assert.ok(!mixedUser!.content.includes(CHECK_FIXES.noBriefing!.fix), "kinds not in play are not explained");
+assert.ok(mixedUser!.content.includes("<voice_lines>\nVee: short, flat, dodges with a joke\n</voice_lines>"));
+const [, partUser] = buildPart({ reply: "Hello there.", start: 0, end: 5, voices: ["Vee: short"] });
+assert.ok(partUser!.content.includes("<voice_lines>"), "a hand fix sees the voice lines too");
+
+// Voice lines come from the ledger's Notebook, newest wins, and never the writer's own.
+assert.deepEqual(
+  voiceLinesFrom(
+    [
+      "<story_ledger>\n## Notebook\n· Vee's voice | short, flat (assumed)\n· Kyli's voice | chatty\n</story_ledger>",
+      "story text with Vee's voice | not in a ledger",
+      '<story_ledger>\n· Vee’s voice | clipped, curses, pet phrase: "bet"\n· Mook\'s voice | loud, slow\n</story_ledger>',
+    ],
+    "Kyli",
+  ),
+  ['Vee: clipped, curses, pet phrase: "bet"', "Mook: loud, slow"],
+);
+
+// The editor's read: story only, rules named the Undertow way, and its answer read back.
+const [scanSystem, scanUser] = buildSlopScanMessages({
+  reply: mixed,
+  writerName: "Kyli",
+  previousTurn: "I set my keys down.",
+});
+assert.ok(
+  scanSystem!.content.includes("- No therapist talk:") && scanSystem!.content.includes("Never flag their lines"),
+);
+assert.ok(scanSystem!.content.includes("Kyli is the writer's own character"));
+assert.ok(!scanUser!.content.includes("scene_header") && !scanUser!.content.includes("<span"));
+assert.ok(scanUser!.content.includes('"You\'re safe now," he said. His voice low'), "tags become spaces");
+assert.deepEqual(
+  readSlopScanReply(
+    '<flag rule="No taglines" note="ends on a vow">I\'ll always find you.</flag>\n<flag rule="Own voice" note="too polished">"Indeed, darling."</flag><flag rule="x">a</flag>',
+  ),
+  [
+    { rule: "No taglines", note: "ends on a vow", quote: "I'll always find you." },
+    { rule: "Own voice", note: "too polished", quote: "Indeed, darling." },
+  ],
+  "flags are read with their rule and note; an empty quote is dropped",
+);
+assert.deepEqual(readSlopScanReply("<none/>"), []);
+console.log("fork fix part, pattern checks and the editor's read: ok");

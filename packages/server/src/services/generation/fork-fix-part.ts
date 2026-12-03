@@ -48,6 +48,8 @@ export interface FixPartRequest {
   writerName?: string | null;
   /** The characters in the chat, "Name: card text", so "more in character" has something to go on. */
   characters?: readonly string[];
+  /** Each speaker's voice line from the story ledger's Notebook, "Name: how they talk". */
+  voices?: readonly string[];
 }
 
 export function isValidFixRange(reply: string, start: number, end: number): boolean {
@@ -76,13 +78,14 @@ function lineEditorRules(writer: string, avoid: readonly string[]): string[] {
     '- A sentence written in second person ("The sheet was cold under your knees.") stays in second person; everything else keeps the person it was in.',
     "- Keep what is there. Every action, object, body detail and line of dialogue in the passage stays in the rewrite unless the writer asks to cut it. You change how it is written, not what is in it. Add no new description of anyone's body.",
     "- A slop-list word can name a real thing in the scene (a kind of wood, a body part, a tool). The thing stays and the word goes: call the same thing by another plain, everyday name, or by what it is made of or used for. Keeping the listed word is never the way to keep the detail.",
-    "- Keep it about the same length unless the writer asks otherwise.",
+    "- Keep it about the same length unless the writer asks otherwise or the fix itself is a cut.",
     "- Write it the way a sharp, unsentimental novelist would film it: concrete, physical, specific. Name the exact thing in everyday words (shoulder, thigh, sink) instead of a vague or grand one.",
     '- In a sex scene, name bodies in plain explicit words (cock, pussy, clit, ass, tits, cum). Heat and wetness are things a body feels, never a name for one: no "her heat," "walls," "entrance," "core," "length," "bud" or "slick" standing in for a body part or for wetness, and no clinical terms.',
     "- Fold features into motion instead of listing them, and vary sentence length. Do not stack three parallel adjectives or clauses; keep the strongest one or two.",
     "- Swap a stock verb or image for a plain specific one. Do not reach for dramatic words like loomed, hefted, smirked or predatory, and add no new metaphor unless the original had one.",
     '- Say what a thing is, never what it isn\'t: no "not X, but Y" shapes. No "really", "truly" or "genuinely" for emphasis.',
     "- Characters keep their own voices and edges: a cold one stays cold, a crude one stays crude, a smooth one stays smooth, and nobody turns nicer or more agreeable than the original had them. Dialogue keeps the speaker's own words, slang and grammar.",
+    "- A fixed line of dialogue is still that speaker talking: their card and their voice line, when one is given (sentence shape, speed, cursing, how they dodge, pet phrase), set the words. It never comes out more polished, more articulate or gentler than the speaker would say it.",
     "- Use plain, specific words, and commas or periods where an em dash might go.",
     `- Never write dialogue, thoughts or actions for ${writer} unless the original passage already did.`,
     ...(avoid.length > 0
@@ -105,6 +108,18 @@ export const FIX_CALL_OPTIONS = { temperature: 0.8, maxTokens: 8192, reasoningEf
 export const SLOP_RETRY_HINT =
   "keeping what happens and what is said. A listed word that names a real thing gets another plain name for the same thing";
 
+/** The cards, voice lines and the turn the reply answered: what every fix and the editor's read see. */
+function contextBlocks(request: Pick<FixPartRequest, "characters" | "voices" | "previousTurn">): string[] {
+  const cards = (request.characters ?? []).map((card) => card.trim()).filter(Boolean);
+  const voices = (request.voices ?? []).map((line) => line.trim()).filter(Boolean);
+  const previousTurn = (request.previousTurn ?? "").trim().slice(-MAX_TURN_CHARS);
+  return [
+    ...(cards.length > 0 ? [`<characters>\n${cards.join("\n\n")}\n</characters>`, ""] : []),
+    ...(voices.length > 0 ? [`<voice_lines>\n${voices.join("\n")}\n</voice_lines>`, ""] : []),
+    ...(previousTurn ? [`<the_turn_it_answered>\n${previousTurn}\n</the_turn_it_answered>`, ""] : []),
+  ];
+}
+
 /** The two messages sent to the model: the editing rules, and the reply with the passage marked. */
 export function buildFixPartMessages(request: FixPartRequest): Array<{ role: "system" | "user"; content: string }> {
   const { reply, start, end } = request;
@@ -124,13 +139,10 @@ export function buildFixPartMessages(request: FixPartRequest): Array<{ role: "sy
     "Return only the replacement passage: no markers, no quotation marks around it, no notes and no explanation.",
   ].join("\n");
 
-  const previousTurn = (request.previousTurn ?? "").trim().slice(-MAX_TURN_CHARS);
   const instruction =
     spellOut((request.instruction ?? "").trim().slice(0, MAX_INSTRUCTION_CHARS)) || DEFAULT_FIX_INSTRUCTION;
-  const cards = (request.characters ?? []).map((card) => card.trim()).filter(Boolean);
   const user = [
-    ...(cards.length > 0 ? [`<characters>\n${cards.join("\n\n")}\n</characters>`, ""] : []),
-    ...(previousTurn ? [`<the_turn_it_answered>\n${previousTurn}\n</the_turn_it_answered>`, ""] : []),
+    ...contextBlocks(request),
     `<reply>\n${replyWindow(marked, start)}\n</reply>`,
     "",
     `What to change in the marked passage: ${instruction}`,
@@ -142,11 +154,87 @@ export function buildFixPartMessages(request: FixPartRequest): Array<{ role: "sy
   ];
 }
 
+/** One problem in a marked sentence: a listed phrase, a pattern check, or the editor's flag. */
+export interface AutoFixIssue {
+  kind: string;
+  /** The words that tripped it. */
+  text: string;
+  /** For the editor's flag: the rule it named and what it said was wrong. */
+  rule?: string;
+  note?: string;
+}
+
 export interface AutoFixPassage {
   start: number;
   end: number;
   /** The listed phrases found in it, so the model knows what to change. */
   phrases: readonly string[];
+  /** Everything it was flagged for. When missing, the phrases are the whole story. */
+  issues?: readonly AutoFixIssue[];
+}
+
+/**
+ * What each pattern check means and how to fix it, in the words of the Undertow rule it enforces.
+ * The client finds these shapes (see slop-shapes.ts in the client); the editor is told the fix.
+ */
+export const CHECK_FIXES: Record<string, { name: string; fix: string }> = {
+  sayWhatItIs: {
+    name: "Say what it is",
+    fix: "It defines something against what it isn't (not X but Y, not just X, less X than Y, it wasn't X, it was Y). Cut the negated half, keep the true part, and back it with one concrete detail: instead of calling a line an order rather than a request, write the order itself.",
+  },
+  sayItOnce: {
+    name: "Say it once",
+    fix: '"Really", "truly" or "genuinely" is there as bare emphasis. Drop it and let what happens carry the weight; keep it only where it separates the real thing from a faked one.',
+  },
+  joinedLines: {
+    name: "Joined lines",
+    fix: "Lines chopped into stubs for rhythm. Rejoin them into one sentence and put the force in word choice or a physical action.",
+  },
+  noEmDashes: {
+    name: "No em dashes",
+    fix: 'Replace each em dash with a comma or a period, or with "..." where a line is cut off.',
+  },
+  plainRhetoric: {
+    name: "Plain rhetoric",
+    fix: 'A machine habit: "the [noun] of him" in place of the thing itself, "a kind of" as a hedge, a feeling called familiar or specific to borrow weight, or saying words can\'t describe something. Write the plain version and name the actual thing (his hand, his voice, her laugh).',
+  },
+  plainSaid: {
+    name: "Plain said",
+    fix: 'A description of how a voice sounded (its pitch, volume, pace, steadiness or temperature) or an adverb on "said". Tone lives in the words and the body: cut the description and use a plain "said", an action, or nothing, keeping whatever shows who is speaking.',
+  },
+  noTherapistTalk: {
+    name: "No therapist talk",
+    fix: "Counselor talk: reflective listening, validating feelings, permission-giving, a welfare check, or digging for the real feeling. Replace it with this person's own short, clumsy reaction, in their voice, in words and in what they do.",
+  },
+  noBriefing: {
+    name: "No briefing",
+    fix: "The speaker announces the point before making it, flags their own honesty, or calls someone by a generic buddy-style nickname. Start on the point itself, and use the person's name or no address at all.",
+  },
+  noGrading: {
+    name: "No grading",
+    fix: "The narration or a line grades what was said (it wasn't a question, the words landed, he meant it). Cut the grading and let the line and the reaction stand on their own.",
+  },
+  noEcho: {
+    name: "No echo",
+    fix: "It hands back the writer's own words from their last turn. Keep what happens, told in fresh words of this story's own, without repeating the writer's phrasing or restating what their character did.",
+  },
+};
+
+/** The problems a passage was marked for, falling back to its phrases for an older client. */
+function issuesOf(passage: AutoFixPassage): AutoFixIssue[] {
+  if (passage.issues && passage.issues.length > 0) return [...passage.issues];
+  return passage.phrases.map((phrase) => ({ kind: "phrase", text: phrase }));
+}
+
+/** One problem as the editor's list says it. */
+function describeIssue(issue: AutoFixIssue): string {
+  if (issue.kind === "phrase") return `stock phrase "${issue.text}"`;
+  if (issue.kind === "editor") {
+    const rule = issue.rule ? `${issue.rule}: ` : "";
+    return `editor's note, ${rule}${issue.note || "flagged"}`;
+  }
+  const check = CHECK_FIXES[issue.kind];
+  return check ? `${check.name} ("${issue.text}")` : `"${issue.text}"`;
 }
 
 export interface AutoFixRequest extends Omit<FixPartRequest, "start" | "end" | "instruction"> {
@@ -198,26 +286,42 @@ export function buildAutoFixMessages(request: AutoFixRequest): Array<{ role: "sy
   const writer = request.writerName?.trim() || "the writer's character";
 
   const system = [
-    `You are a line editor for a roleplay story. Some sentences of a reply are marked like ${FIX_PART_OPEN}1:sentence${FIX_PART_CLOSE}, each numbered, because they use stock phrases from the writer's slop list. Rewrite only the marked sentences so the stock phrases are gone.`,
+    `You are a line editor for a roleplay story. Some sentences of a reply are marked like ${FIX_PART_OPEN}1:sentence${FIX_PART_CLOSE}, each numbered, because each has a problem the writer wants gone: a stock phrase from their slop list, a sentence shape their style rules ban, words handed back from their own last turn, or something their story editor noticed. After the reply, a list names each sentence's problems, and a key says how to fix each kind. Rewrite only the marked sentences, fixing exactly those problems.`,
     "",
-    "- Everything outside the markers stays exactly as it is. Change as little as it takes: swap the stock phrase for plain, specific words that fit this moment and keep the rest of the sentence.",
+    "- Everything outside the markers stays exactly as it is. Change as little as it takes: fix the named problem with plain, specific words that fit this moment and keep the rest of the sentence.",
+    "- This applies to narration and dialogue alike. In a line of dialogue, the fix is what this speaker would actually say.",
     ...lineEditorRules(writer, avoid),
     "",
     'Return one <fix n="number">rewritten sentence</fix> for each marked sentence, in order, and nothing else: no markers, no notes and no explanation.',
   ].join("\n");
 
-  const previousTurn = (request.previousTurn ?? "").trim().slice(-MAX_TURN_CHARS);
-  const cards = (request.characters ?? []).map((card) => card.trim()).filter(Boolean);
-  const list = passages.map(
-    (passage, index) => `${index + 1}: ${passage.phrases.map((phrase) => `"${phrase}"`).join(", ")}`,
-  );
+  const issues = passages.map(issuesOf);
+  const list = issues.map((found, index) => `${index + 1}: ${found.map(describeIssue).join("; ")}`);
+  const kinds = new Set(issues.flat().map((issue) => issue.kind));
+  const key = [
+    ...(kinds.has("phrase")
+      ? [
+          "- stock phrase: swap it for plain, specific words; a listed word that names a real thing gets another plain name for the same thing.",
+        ]
+      : []),
+    ...Object.entries(CHECK_FIXES)
+      .filter(([kind]) => kinds.has(kind))
+      .map(([, check]) => `- ${check.name}: ${check.fix}`),
+    ...(kinds.has("editor")
+      ? [
+          "- editor's note: fix what the note says is wrong, the way the named rule would want it, and change nothing else.",
+        ]
+      : []),
+  ];
   const user = [
-    ...(cards.length > 0 ? [`<characters>\n${cards.join("\n\n")}\n</characters>`, ""] : []),
-    ...(previousTurn ? [`<the_turn_it_answered>\n${previousTurn}\n</the_turn_it_answered>`, ""] : []),
+    ...contextBlocks(request),
     `<reply>\n${storyContext(marked)}\n</reply>`,
     "",
-    "The stock phrases in each marked sentence:",
+    "What is wrong in each marked sentence:",
     ...list,
+    "",
+    "How to fix each kind:",
+    ...key,
   ].join("\n");
 
   return [
@@ -276,4 +380,168 @@ export function findAvoidedPhrases(text: string, avoid: readonly string[]): stri
     if (new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "u").test(haystack)) hits.push(phrase.trim());
   }
   return hits;
+}
+
+// ── Voice lines: how each speaker talks, from the story ledger's Notebook ──
+
+const LEDGER_BLOCK = /<story_ledger\b[^>]{0,2000}>([\s\S]*?)<\/story_ledger>/gi;
+const VOICE_LINE = /^[\s·•*-]*([^|\n]{1,80}?)['’]s voice\s*\|\s*(.+)$/gim;
+const MAX_VOICES = 8;
+const MAX_VOICE_CHARS = 300;
+
+/**
+ * The newest voice line for each speaker in a run of replies, oldest first, so a line the story
+ * rewrote later wins. The writer's own character is left out: a fix never writes for them.
+ */
+export function voiceLinesFrom(replies: readonly string[], writerName?: string | null): string[] {
+  const writer = (writerName ?? "").trim().toLocaleLowerCase();
+  const byName = new Map<string, string>();
+  for (const reply of replies) {
+    for (const block of (reply ?? "").matchAll(LEDGER_BLOCK)) {
+      for (const line of (block[1] ?? "").matchAll(VOICE_LINE)) {
+        const name = line[1]!.trim();
+        if (!name || name.toLocaleLowerCase() === writer) continue;
+        byName.delete(name);
+        byName.set(name, line[2]!.trim().slice(0, MAX_VOICE_CHARS));
+      }
+    }
+  }
+  return [...byName].slice(-MAX_VOICES).map(([name, voice]) => `${name}: ${voice}`);
+}
+
+// ── The editor's read: meaning-level slop no word list or pattern can catch ──
+
+/**
+ * The rules the editor reads against, named the way Undertow names them, so a flag and the
+ * preset's rule mean the same thing. Each is something a word list or a regex can't see.
+ */
+export const SCAN_RULES: ReadonlyArray<{ name: string; looksFor: string }> = [
+  {
+    name: "Trust the reader",
+    looksFor:
+      "the narrator explains what a gesture, look or silence meant, names the feeling an action already showed, or comments on the scene",
+  },
+  {
+    name: "Visible feelings",
+    looksFor:
+      "a feeling shown only through close-up tells a camera would catch (pupils, a caught breath, a pulse, a jaw muscle) instead of something someone in the room could see or hear",
+  },
+  {
+    name: "No therapist talk",
+    looksFor:
+      "a character validates feelings, gives permission, checks on someone's welfare, mirrors back what they heard, or digs for the real feeling, in any wording",
+  },
+  {
+    name: "No grading",
+    looksFor:
+      "a line that rates what the other person said, or one that sounds written to be quoted: a slogan, a rule about life, a comeback built to top the last speaker",
+  },
+  {
+    name: "No taglines",
+    looksFor:
+      "the reply's last line is a vow, a mic-drop, a verdict, a reassurance built to land, a one-liner that sums up the moment, or a stock hand-off (a hand or a question left hanging, eyes resting on the writer's character)",
+  },
+  {
+    name: "Right-sized",
+    looksFor:
+      "a reaction bigger than what happened, or the writer's character's words or touch treated as the first, only or best of its kind",
+  },
+  {
+    name: "Own voice",
+    looksFor:
+      "a line that doesn't sound like its speaker's card or voice line: too polished, too articulate, too gentle, or something any character could say",
+  },
+  {
+    name: "Say what it is",
+    looksFor:
+      "a thing defined against what it isn't in a form a pattern would miss: a sentence denying one thing and the next naming another, a softer negate-then-hedge, one character topping another's plain statement, or narration reporting what someone didn't do",
+  },
+  { name: "No neat threes", looksFor: "three parallel adjectives, fragments or clauses in a row" },
+  {
+    name: "Plain rhetoric",
+    looksFor:
+      "rooms, objects or weather acting alive; a split state (half one feeling, half another); a trailer line hinting at what's coming; a question in the narration answered right away",
+  },
+  { name: "No recaps", looksFor: "someone tells another person what they both already know" },
+  {
+    name: "No echo",
+    looksFor:
+      "a telling word or phrase from the writer's last turn picked up and held up again, or a restatement of what the writer's character just said or did",
+  },
+];
+
+/** Most flags one read returns: past this, a reply wants a new swipe, not a line edit. */
+export const MAX_SCAN_FLAGS = 8;
+
+/** The read needs judgment more than speed, and its answer is short. */
+export const SCAN_CALL_OPTIONS = { temperature: 0.3, maxTokens: 8192, reasoningEffort: "medium" } as const;
+
+/** The reply as the editor reads it: the story alone, tags turned to spaces so quotes still line up. */
+function storyText(reply: string): string {
+  return (
+    reply
+      .replace(NOT_STORY_BLOCK, "")
+      .replace(/<\/?[A-Za-z][^<>]{0,2000}>/g, " ")
+      // Some presets have Gemini write Braille blanks for spaces; the editor reads plain ones.
+      .replace(/[\u2800\u2420\u2423]/g, " ")
+      .replace(/[ \t]{2,}/g, " ")
+      .trim()
+      .slice(0, MAX_REPLY_CHARS)
+  );
+}
+
+export function buildSlopScanMessages(
+  request: Pick<FixPartRequest, "reply" | "previousTurn" | "writerName" | "characters" | "voices">,
+): Array<{ role: "system" | "user"; content: string }> {
+  const writer = request.writerName?.trim() || "the writer's character";
+  const system = [
+    "You are the story editor for a roleplay. A model just wrote a reply, and a line editor will rewrite every sentence you flag. A word list and pattern checks already catch stock phrases and fixed sentence shapes; you catch what they can't, the problems that live in what a sentence does rather than the words it uses.",
+    "",
+    "Flag a sentence when it breaks one of these rules:",
+    ...SCAN_RULES.map((rule) => `- ${rule.name}: ${rule.looksFor}.`),
+    "",
+    "- Flag only clear cases, and leave a good sentence alone. Most replies have between none and four problems; never flag more than " +
+      `${MAX_SCAN_FLAGS}.`,
+    "- The card has the final word on its character: someone the card makes polished, gentle or chatty can talk that way. Judge each line against its speaker's card and voice line.",
+    `- ${writer} is the writer's own character. Never flag their lines, and never ask for anything to be written for them.`,
+    "- Quote the shortest stretch that carries the problem, at most two sentences from one paragraph, copied character for character from the reply so it can be found again.",
+    "",
+    'Answer with one <flag rule="rule name" note="what is wrong, in a few plain words">exact quote</flag> per problem, using the rule names above, and nothing else. If nothing needs fixing, answer <none/>.',
+  ].join("\n");
+  const user = [
+    ...contextBlocks(request),
+    `<reply>\n${storyText(request.reply)}\n</reply>`,
+    "",
+    "Flag what breaks the rules.",
+  ].join("\n");
+  return [
+    { role: "system", content: system },
+    { role: "user", content: user },
+  ];
+}
+
+/** The flags from the editor's answer. Unknown rules keep their name; empty quotes are dropped. */
+export function readSlopScanReply(raw: string): Array<{ rule: string; note: string; quote: string }> {
+  const flags: Array<{ rule: string; note: string; quote: string }> = [];
+  const attr = (attrs: string, name: string) =>
+    attrs.match(new RegExp(`${name}\\s*=\\s*"([^"]*)"`, "i"))?.[1] ??
+    attrs.match(new RegExp(`${name}\\s*=\\s*'([^']*)'`, "i"))?.[1] ??
+    "";
+  for (const match of (raw ?? "").matchAll(/<flag\b([^>]*)>([\s\S]*?)<\/flag>/gi)) {
+    const quote = (match[2] ?? "")
+      .trim()
+      .replace(/^["“]([\s\S]*)["”]$/, (whole, inner: string) => (/["“”]/.test(inner) ? whole : inner));
+    if (quote.length < 3) continue;
+    flags.push({
+      rule: attr(match[1] ?? "", "rule")
+        .trim()
+        .slice(0, 60),
+      note: attr(match[1] ?? "", "note")
+        .trim()
+        .slice(0, 200),
+      quote: quote.slice(0, 600),
+    });
+    if (flags.length >= MAX_SCAN_FLAGS) break;
+  }
+  return flags;
 }

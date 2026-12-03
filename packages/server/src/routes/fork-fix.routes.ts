@@ -10,14 +10,19 @@ import { resolveChatUserIdentity } from "../services/chat-user-identity.js";
 import { resolveForkChatProvider } from "../services/generation/fork-chat-provider.js";
 import {
   FIX_CALL_OPTIONS,
+  SCAN_CALL_OPTIONS,
   SLOP_RETRY_HINT,
   buildAutoFixMessages,
   buildFixPartMessages,
+  buildSlopScanMessages,
   findAvoidedPhrases,
   isValidFixRange,
   readAutoFixReply,
   readFixPartReply,
+  readSlopScanReply,
   validAutoFixPassages,
+  voiceLinesFrom,
+  type AutoFixIssue,
   type AutoFixPassage,
 } from "../services/generation/fork-fix-part.js";
 import { isDebugAgentsEnabled } from "../config/runtime-config.js";
@@ -68,10 +73,17 @@ export async function forkFixRoutes(app: FastifyInstance) {
         return name && about ? `${name}: ${about}` : "";
       })
       .filter(Boolean);
+    // How each speaker talks, from the Notebook's voice lines in the replies up to this one.
+    const upTo = index >= 0 ? recent.slice(0, index + 1) : recent;
+    const voices = voiceLinesFrom(
+      upTo.filter((row) => row.role !== "user").map((row) => String(row.content ?? "")),
+      identity?.name ?? null,
+    );
     return {
       previousTurn: typeof previousTurn === "string" ? previousTurn : null,
       writerName: identity?.name ?? null,
       cardTexts,
+      voices,
     };
   }
 
@@ -129,7 +141,12 @@ export async function forkFixRoutes(app: FastifyInstance) {
     const resolved = await resolveForkChatProvider(app.db, chat, body.connectionId);
     if (!resolved.ok) return reply.status(400).send({ error: resolved.error });
 
-    const { previousTurn: chatTurn, writerName, cardTexts } = await fixContext(chat, phoneMessageId ? null : messageId);
+    const {
+      previousTurn: chatTurn,
+      writerName,
+      cardTexts,
+      voices,
+    } = await fixContext(chat, phoneMessageId ? null : messageId);
     const previousTurn = phoneAnswered ?? chatTurn;
 
     const messages = buildFixPartMessages({
@@ -141,6 +158,7 @@ export async function forkFixRoutes(app: FastifyInstance) {
       previousTurn: typeof previousTurn === "string" ? previousTurn : null,
       writerName,
       characters: cardTexts,
+      voices,
     });
     logDebugOverride(
       body.debugMode === true || isDebugAgentsEnabled(),
@@ -213,8 +231,31 @@ export async function forkFixRoutes(app: FastifyInstance) {
     const content = String(message.content ?? "");
     const rawPassages = Array.isArray(body.passages) ? body.passages.slice(0, 12) : [];
     const passages: Array<AutoFixPassage & { expected: string }> = rawPassages.map((entry) => {
-      const item = (entry ?? {}) as { start?: unknown; end?: unknown; expected?: unknown; phrases?: unknown };
+      const item = (entry ?? {}) as {
+        start?: unknown;
+        end?: unknown;
+        expected?: unknown;
+        phrases?: unknown;
+        issues?: unknown;
+      };
+      const text = (value: unknown, max: number) => (typeof value === "string" ? value.slice(0, max) : "");
+      const issues: AutoFixIssue[] = Array.isArray(item.issues)
+        ? item.issues.slice(0, 8).flatMap((raw) => {
+            const issue = (raw ?? {}) as { kind?: unknown; text?: unknown; rule?: unknown; note?: unknown };
+            const kind = text(issue.kind, 40);
+            if (!kind) return [];
+            return [
+              {
+                kind,
+                text: text(issue.text, 600),
+                rule: text(issue.rule, 60) || undefined,
+                note: text(issue.note, 200) || undefined,
+              },
+            ];
+          })
+        : [];
       return {
+        issues,
         start: typeof item.start === "number" ? item.start : -1,
         end: typeof item.end === "number" ? item.end : -1,
         expected: typeof item.expected === "string" ? item.expected : "",
@@ -232,7 +273,7 @@ export async function forkFixRoutes(app: FastifyInstance) {
 
     const resolved = await resolveForkChatProvider(app.db, chat, body.connectionId);
     if (!resolved.ok) return reply.status(400).send({ error: resolved.error });
-    const { previousTurn, writerName, cardTexts } = await fixContext(chat, messageId);
+    const { previousTurn, writerName, cardTexts, voices } = await fixContext(chat, messageId);
     const avoid = Array.isArray(body.avoid)
       ? body.avoid.filter((item): item is string => typeof item === "string")
       : [];
@@ -244,6 +285,7 @@ export async function forkFixRoutes(app: FastifyInstance) {
       previousTurn,
       writerName,
       characters: cardTexts,
+      voices,
     });
     logDebugOverride(
       body.debugMode === true || isDebugAgentsEnabled(),
@@ -276,6 +318,7 @@ export async function forkFixRoutes(app: FastifyInstance) {
             previousTurn,
             writerName,
             characters: cardTexts,
+            voices,
           }),
           { model: resolved.model, ...FIX_CALL_OPTIONS },
         );
@@ -330,5 +373,51 @@ export async function forkFixRoutes(app: FastifyInstance) {
         replacement: replacements[index] ?? null,
       })),
     };
+  });
+
+  // Fork: the editor's read. A model reads the finished reply for the slop no list or pattern can
+  // catch (a narrator explaining a gesture, therapy talk in new words, a line built to be quoted)
+  // and quotes each sentence it flags. It changes nothing: the client places the quotes and hands
+  // them to /auto with everything else it found.
+  app.post("/scan", async (req, reply) => {
+    const body = (req.body ?? {}) as {
+      chatId?: unknown;
+      messageId?: unknown;
+      connectionId?: unknown;
+      debugMode?: unknown;
+    };
+    const chatId = typeof body.chatId === "string" ? body.chatId : "";
+    const messageId = typeof body.messageId === "string" ? body.messageId : "";
+    if (!chatId || !messageId) return reply.status(400).send({ error: "chatId and messageId are required" });
+    const chat = await chats.getById(chatId);
+    if (!chat) return reply.status(404).send({ error: "Chat not found" });
+    const message = await chats.getMessage(messageId);
+    if (!message || message.chatId !== chatId) return reply.status(404).send({ error: "Message not found" });
+    if (message.role !== "assistant" && message.role !== "narrator") {
+      return reply.status(400).send({ error: "Only a reply can be read this way" });
+    }
+    const resolved = await resolveForkChatProvider(app.db, chat, body.connectionId);
+    if (!resolved.ok) return reply.status(400).send({ error: resolved.error });
+    const { previousTurn, writerName, cardTexts, voices } = await fixContext(chat, messageId);
+    const messages = buildSlopScanMessages({
+      reply: String(message.content ?? ""),
+      previousTurn,
+      writerName,
+      characters: cardTexts,
+      voices,
+    });
+    logDebugOverride(
+      body.debugMode === true || isDebugAgentsEnabled(),
+      "[debug/fork-fix] editor's read prompt for message %s:\n%s",
+      messageId,
+      messages.map((entry) => `[${entry.role}]\n${entry.content}`).join("\n\n"),
+    );
+    try {
+      const result = await resolved.provider.chatComplete(messages, { model: resolved.model, ...SCAN_CALL_OPTIONS });
+      return { flags: readSlopScanReply(result.content ?? "") };
+    } catch (error) {
+      logger.error(error, "[fork-fix] The editor's read failed");
+      return reply.status(502).send({ error: error instanceof Error ? error.message : "The editor's read failed" });
+    }
   });
 }

@@ -16,6 +16,8 @@ import { useForkSlopStore } from "../../stores/fork-slop.store";
 import {
   autoFixPassages,
   findSlopMatches,
+  issuesLeft,
+  locateEditorFlags,
   locatePassage,
   passageOccurrence,
   replacePassage,
@@ -25,6 +27,7 @@ import {
   sentenceAround,
   withoutTags,
 } from "../../lib/fork/slop";
+import { SLOP_CHECKS, findShapeMatches, type SlopCheck, type SlopIssue } from "../../lib/fork/slop-shapes";
 import { isChatProvider } from "@marinara-engine/shared";
 import { useConnections } from "../../hooks/use-connections";
 import { FORK_JOBS, useForkJobModels, useSetForkJobModels } from "../../hooks/use-fork-job-models";
@@ -76,11 +79,39 @@ interface SlopMark {
 interface AutoFixReview {
   messageId: string;
   original: string;
-  swaps: Array<{ start: number; end: number; replacement: string; phrases: string[]; stillHas: string[] }>;
+  swaps: Array<{
+    start: number;
+    end: number;
+    replacement: string;
+    phrases: string[];
+    issues: SlopIssue[];
+    stillHas: SlopIssue[];
+  }>;
   /** Which fixes are in the reply right now. */
   kept: boolean[];
   /** Sentences that were flagged but left as they were, and why. */
-  missed: Array<{ start: number; end: number; phrases: string[]; reason: "tag" | "noAnswer" }>;
+  missed: Array<{ start: number; end: number; phrases: string[]; issues: SlopIssue[]; reason: "tag" | "noAnswer" }>;
+}
+
+/** The pattern checks that are on: every one the writer hasn't turned off. */
+function checksOn(checksOff: readonly SlopCheck[]): SlopCheck[] {
+  return SLOP_CHECKS.filter((check) => !checksOff.includes(check));
+}
+
+/** What a sentence was flagged for, as one short label for the review. */
+function issueLabel(issue: SlopIssue, localizeUi: (key: string, options?: Record<string, unknown>) => string): string {
+  const quoted = issue.text.length > 48 ? `${issue.text.slice(0, 46).trim()}…` : issue.text;
+  if (issue.kind === "phrase") return `“${quoted}”`;
+  if (issue.kind === "editor") {
+    return localizeUi("ui.chat.forkfix.issueEditor", {
+      rule: issue.rule || localizeUi("ui.chat.forkfix.issueEditorNoRule"),
+      note: issue.note || quoted,
+    });
+  }
+  return localizeUi("ui.chat.forkfix.issueCheck", {
+    check: localizeUi(`ui.chat.forkfix.check.${issue.kind}`),
+    text: quoted,
+  });
 }
 
 const HIGHLIGHT_NAME = "fork-slop";
@@ -157,11 +188,24 @@ function occurrenceOf(glow: Range | null, passage: string): number {
   return passageOccurrence(renderedText(content).text, before.toString().length, passage);
 }
 
-/** Ranges for every listed phrase in one message's rendered text. */
-function marksIn(content: Element, messageId: string, phrases: readonly string[]): SlopMark[] {
+/** Ranges for every listed phrase, and every enabled pattern check, in one message's rendered text. */
+function marksIn(
+  content: Element,
+  messageId: string,
+  phrases: readonly string[],
+  checks: readonly SlopCheck[],
+): SlopMark[] {
   const { text, rangeFor } = renderedText(content);
   const marks: SlopMark[] = [];
-  for (const match of findSlopMatches(text, phrases)) {
+  const found = [
+    ...findSlopMatches(text, phrases),
+    // An echo needs the writer's turn, which the highlighter doesn't read; the automatic pass checks it.
+    ...findShapeMatches(
+      text,
+      checks.filter((check) => check !== "noEcho"),
+    ),
+  ];
+  for (const match of found) {
     const range = rangeFor(match.start, match.end);
     if (range) marks.push({ range, content, messageId, text, start: match.start, end: match.end });
   }
@@ -178,6 +222,9 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
   const setListOpen = useForkSlopStore((s) => s.setListOpen);
   const autoFix = useForkSlopStore((s) => s.autoFix);
   const fixConnectionId = useForkSlopStore((s) => s.fixConnectionId);
+  const checksOff = useForkSlopStore((s) => s.checksOff);
+  const scan = useForkSlopStore((s) => s.scan);
+  const scanConnectionId = useForkSlopStore((s) => s.scanConnectionId);
   const [picked, setPicked] = useState<Picked | null>(null);
   const [target, setTarget] = useState<FixTarget | null>(null);
   const [instruction, setInstruction] = useState("");
@@ -225,19 +272,43 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
   const wasBusyRef = useRef(busy);
   const autoCheckedRef = useRef(new Set<string>());
   // The latest settings, read when the pass runs: a re-render must not cancel a pass under way.
-  const autoRef = useRef({ autoFix, phrases, fixConnectionId, chatId, debugMode, onEdit, localizeUi });
-  autoRef.current = { autoFix, phrases, fixConnectionId, chatId, debugMode, onEdit, localizeUi };
+  const autoSettings = {
+    autoFix,
+    phrases,
+    fixConnectionId,
+    checksOff,
+    scan,
+    scanConnectionId,
+    chatId,
+    debugMode,
+    onEdit,
+    localizeUi,
+  };
+  const autoRef = useRef(autoSettings);
+  autoRef.current = autoSettings;
   useEffect(() => {
     const finished = wasBusyRef.current && !busy;
     wasBusyRef.current = busy;
-    const { autoFix, phrases, fixConnectionId, chatId, debugMode, onEdit, localizeUi } = autoRef.current;
-    if (!finished || !autoFix || phrases.length === 0) return;
+    const {
+      autoFix,
+      phrases,
+      fixConnectionId,
+      checksOff,
+      scan,
+      scanConnectionId,
+      chatId,
+      debugMode,
+      onEdit,
+      localizeUi,
+    } = autoRef.current;
+    const checks = checksOn(checksOff);
+    if (!finished || !autoFix || (phrases.length === 0 && checks.length === 0 && !scan)) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     // The saved reply reaches the message list a moment after streaming stops, so wait until the
     // newest reply has its real id and has held still for one check.
     let lastSeen = "";
-    let checks = 0;
+    let waits = 0;
     const settled = () => {
       const list = messagesRef.current ?? [];
       const newest = list[list.length - 1];
@@ -251,18 +322,53 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
       if (cancelled) return;
       const reply = settled();
       if (!reply) {
-        checks += 1;
-        if (checks < 12) timer = setTimeout(() => void run(), 700);
+        waits += 1;
+        if (waits < 12) timer = setTimeout(() => void run(), 700);
         return;
       }
       const key = `${reply.id}:${reply.content.length}:${reply.content.slice(-40)}`;
       if (autoCheckedRef.current.has(key)) return;
       autoCheckedRef.current.add(key);
       const original = reply.content;
-      const passages = autoFixPassages(original, phrases);
-      if (passages.length === 0) return;
-      const count = passages.reduce((sum, passage) => sum + passage.phrases.length, 0);
-      const toastId = toast.loading(localizeUi("ui.chat.forkfix.autoFixing", { count }));
+      // The writer's turn this reply answered, for the echo check.
+      const list = messagesRef.current ?? [];
+      const at = list.findIndex((message) => message.id === reply.id);
+      const previousTurn =
+        [...list.slice(0, at < 0 ? list.length : at)].reverse().find((message) => message.role === "user")?.content ??
+        null;
+      const options = { checks, previousTurn };
+      let toastId: string | number | undefined;
+      // The editor's read goes first, so everything it flags is fixed in the same pass. If it fails,
+      // the pass goes on with what the list and the patterns found.
+      let editor: ReturnType<typeof locateEditorFlags> = [];
+      if (scan) {
+        toastId = toast.loading(localizeUi("ui.chat.forkfix.scanning"));
+        try {
+          const read = await api.post<{ flags: Array<{ rule: string; note: string; quote: string }> }>(
+            "/fork-fix/scan",
+            { chatId, messageId: reply.id, connectionId: scanConnectionId ?? fixConnectionId, debugMode },
+          );
+          editor = locateEditorFlags(original, read.flags ?? []);
+        } catch (error) {
+          console.warn("[fork-fix] The editor's read failed; fixing what the checks found", error);
+          toast.warning(localizeUi("ui.chat.forkfix.scanFailed"), { duration: 6000 });
+        }
+        if (cancelled) {
+          toast.dismiss(toastId);
+          return;
+        }
+      }
+      const passages = autoFixPassages(original, phrases, { ...options, editor });
+      if (passages.length === 0) {
+        if (toastId !== undefined)
+          toast.success(localizeUi("ui.chat.forkfix.scanClean"), { id: toastId, duration: 4000 });
+        return;
+      }
+      const count = passages.length;
+      toastId = toast.loading(
+        localizeUi("ui.chat.forkfix.autoFixing", { count }),
+        toastId === undefined ? {} : { id: toastId },
+      );
       try {
         const data = await api.post<{
           replacements: Array<{ start: number; end: number; replacement: string | null }>;
@@ -288,8 +394,7 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
           } else if (!sameTags(before, replacement)) {
             missed.push({ ...passage, reason: "tag" });
           } else {
-            const stillHas = findSlopMatches(replacement, phrases).map((match) => match.phrase);
-            swaps.push({ ...passage, replacement, stillHas });
+            swaps.push({ ...passage, replacement, stillHas: issuesLeft(replacement, phrases, passage.issues) });
           }
         }
         const now = replyById(reply.id);
@@ -429,7 +534,8 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
   useEffect(() => {
     const registry = highlightRegistry();
     if (!registry) return;
-    if (!highlight || phrases.length === 0) {
+    const checks = checksOn(checksOff);
+    if (!highlight || (phrases.length === 0 && checks.length === 0)) {
       registry.delete(HIGHLIGHT_NAME);
       marksRef.current = [];
       return;
@@ -441,7 +547,7 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
         const messageId = row.getAttribute("data-message-id") ?? "";
         if (!replyById(messageId)) continue;
         for (const content of row.querySelectorAll(".mari-message-content")) {
-          marks.push(...marksIn(content, messageId, phrases));
+          marks.push(...marksIn(content, messageId, phrases, checks));
         }
       }
       marksRef.current = marks;
@@ -462,7 +568,7 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
       registry.delete(HIGHLIGHT_NAME);
       marksRef.current = [];
     };
-  }, [highlight, phrases, replyById]);
+  }, [highlight, phrases, checksOff, replyById]);
 
   // ── Tapping a mark opens the fixer on its sentence ──
   useEffect(() => {
@@ -763,14 +869,18 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
                 const kept = review.kept[index] ?? false;
                 return (
                   <li key={swap.start} className="flex flex-col gap-1.5">
-                    {swap.phrases.length > 0 && (
+                    {swap.issues.length > 0 && (
                       <span className="text-[0.6875rem] font-semibold text-[var(--muted-foreground)]">
-                        {localizeUi("ui.chat.forkfix.reviewFlagged", { phrases: swap.phrases.join(", ") })}
+                        {localizeUi("ui.chat.forkfix.reviewFlagged", {
+                          phrases: swap.issues.map((issue) => issueLabel(issue, localizeUi)).join(" · "),
+                        })}
                       </span>
                     )}
                     {kept && swap.stillHas.length > 0 && (
                       <span className="text-[0.6875rem] font-semibold text-[rgb(255,170,60)]">
-                        {localizeUi("ui.chat.forkfix.reviewStillHas", { phrases: swap.stillHas.join(", ") })}
+                        {localizeUi("ui.chat.forkfix.reviewStillHas", {
+                          phrases: swap.stillHas.map((issue) => issueLabel(issue, localizeUi)).join(" · "),
+                        })}
                       </span>
                     )}
                     {[false, true].map((after) => (
@@ -811,7 +921,9 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
                 return (
                   <li key={`missed-${miss.start}`} className="flex flex-col gap-1.5">
                     <span className="text-[0.6875rem] font-semibold text-[var(--muted-foreground)]">
-                      {localizeUi("ui.chat.forkfix.reviewFlagged", { phrases: miss.phrases.join(", ") })}
+                      {localizeUi("ui.chat.forkfix.reviewFlagged", {
+                        phrases: miss.issues.map((issue) => issueLabel(issue, localizeUi)).join(" · "),
+                      })}
                       {" · "}
                       {localizeUi(
                         miss.reason === "tag"
@@ -900,6 +1012,12 @@ function SlopListEditor({ latestReply, onReview }: { latestReply: string; onRevi
   const setAutoFix = useForkSlopStore((s) => s.setAutoFix);
   const fixConnectionId = useForkSlopStore((s) => s.fixConnectionId);
   const setFixConnectionId = useForkSlopStore((s) => s.setFixConnectionId);
+  const checksOff = useForkSlopStore((s) => s.checksOff);
+  const setCheckOn = useForkSlopStore((s) => s.setCheckOn);
+  const scan = useForkSlopStore((s) => s.scan);
+  const setScan = useForkSlopStore((s) => s.setScan);
+  const scanConnectionId = useForkSlopStore((s) => s.scanConnectionId);
+  const setScanConnectionId = useForkSlopStore((s) => s.setScanConnectionId);
   const { data: connectionRows } = useConnections();
   const connections = (
     (connectionRows as Array<{ id: string; name?: string; model?: string; provider?: string }> | undefined) ?? []
@@ -1006,6 +1124,58 @@ function SlopListEditor({ latestReply, onReview }: { latestReply: string; onRevi
           {connectionOptions}
         </select>
       </label>
+      <div className="flex flex-col gap-2 rounded-xl bg-[var(--secondary)] px-3 py-2 text-[0.8125rem] text-foreground">
+        <p className="font-semibold">{localizeUi("ui.chat.forkfix.checksTitle")}</p>
+        <p className="text-[0.75rem] text-[var(--muted-foreground)]">{localizeUi("ui.chat.forkfix.checksHint")}</p>
+        <ul className="flex flex-wrap gap-1.5" aria-label={localizeUi("ui.chat.forkfix.checksTitle")}>
+          {SLOP_CHECKS.map((check) => {
+            const on = !checksOff.includes(check);
+            return (
+              <li key={check}>
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => setCheckOn(check, !on)}
+                  className={cn(
+                    "flex min-h-9 items-center rounded-full border px-3 text-xs font-semibold",
+                    on
+                      ? "border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_14%,transparent)] text-foreground"
+                      : "border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] line-through",
+                  )}
+                >
+                  {localizeUi(`ui.chat.forkfix.check.${check}`)}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      <label className="flex min-h-9 items-center justify-between gap-3 rounded-xl bg-[var(--secondary)] px-3 text-[0.8125rem] font-semibold text-foreground">
+        {localizeUi("ui.chat.forkfix.scanSwitch")}
+        <input
+          type="checkbox"
+          role="switch"
+          checked={scan}
+          onChange={(event) => setScan(event.target.checked)}
+          className={FORK_SWITCH_CLASS}
+        />
+      </label>
+      {scan && (
+        <label className="flex flex-col gap-1 rounded-xl bg-[var(--secondary)] px-3 py-2 text-[0.8125rem] font-semibold text-foreground">
+          {localizeUi("ui.chat.forkfix.scanModel")}
+          <select
+            value={scanConnectionId && connections.some((c) => c.id === scanConnectionId) ? scanConnectionId : ""}
+            onChange={(event) => setScanConnectionId(event.target.value || null)}
+            className="min-h-9 w-full rounded-lg bg-[var(--background)] px-2 text-[0.8125rem] font-normal text-foreground outline-none"
+          >
+            <option value="">{localizeUi("ui.chat.forkfix.scanModelSameAsFixes")}</option>
+            {connectionOptions}
+          </select>
+          <span className="text-[0.75rem] font-normal text-[var(--muted-foreground)]">
+            {localizeUi("ui.chat.forkfix.scanModelHint")}
+          </span>
+        </label>
+      )}
       {jobModels && (
         <div className="flex flex-col gap-2 rounded-xl bg-[var(--secondary)] px-3 py-2 text-[0.8125rem] text-foreground">
           <p className="font-semibold">{localizeUi("ui.chat.forkjobs.title")}</p>
