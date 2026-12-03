@@ -1301,6 +1301,11 @@ not to write.
   card, and is told a fixed line never comes out more polished or gentler than the speaker.
 - Matched text shows with plain spaces in labels, and the editor reads plain spaces, even when the
   reply uses Braille blanks.
+- **The preset was trimmed to match.** Undertow row 100 cut the rules the fixer now owns (Say what it
+  is, Say it once, Joined lines, Plain rhetoric, Plain said, No therapist talk, No briefing, No grading,
+  No echo) to one positive line each. The editor's read took over the parts no pattern catches (a fact
+  restated for weight, stubs in any form, double-negative praise, sentences opening the same way), and
+  it reads a narrator inside one character's head as that character thinking.
 
 ## Upstream files touched
 

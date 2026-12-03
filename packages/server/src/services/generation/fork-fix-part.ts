@@ -458,9 +458,18 @@ export const SCAN_RULES: ReadonlyArray<{ name: string; looksFor: string }> = [
   },
   { name: "No neat threes", looksFor: "three parallel adjectives, fragments or clauses in a row" },
   {
+    name: "Say it once",
+    looksFor: "a fact restated for weight, the same point made twice in a row in new words",
+  },
+  {
+    name: "Joined lines",
+    looksFor:
+      "a line chopped into stubs for rhythm: a phrase stranded on its own, the same fact re-delivered in flatter stubs, a noun repeated with an adjective bolted on, a filler word that stops dead before the real line (fine for a line cut off, a one-word answer, real breathlessness, or a terse character)",
+  },
+  {
     name: "Plain rhetoric",
     looksFor:
-      "rooms, objects or weather acting alive; a split state (half one feeling, half another); a trailer line hinting at what's coming; a question in the narration answered right away",
+      'rooms, objects or weather acting alive; a split state (half one feeling, half another); a trailer line hinting at what\'s coming; a question in the narration answered right away; praise by double negative; a figure corrected upward mid-sentence; one sentence ending on a word and the next opening with it; three or more sentences in a row opening the same way; a chain of "and this and that and the other"',
   },
   { name: "No recaps", looksFor: "someone tells another person what they both already know" },
   {
@@ -502,6 +511,7 @@ export function buildSlopScanMessages(
     "",
     "- Flag only clear cases, and leave a good sentence alone. Most replies have between none and four problems; never flag more than " +
       `${MAX_SCAN_FLAGS}.`,
+    "- When the narration rides inside one character's head, their own read of a look, or a question they ask themselves, is their thought and not a narrator explaining; flag it only when it explains what the reader already saw.",
     "- The card has the final word on its character: someone the card makes polished, gentle or chatty can talk that way. Judge each line against its speaker's card and voice line.",
     `- ${writer} is the writer's own character. Never flag their lines, and never ask for anything to be written for them.`,
     "- Quote the shortest stretch that carries the problem, at most two sentences from one paragraph, copied character for character from the reply so it can be found again.",
