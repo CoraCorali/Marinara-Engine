@@ -175,8 +175,14 @@ function renderedText(content: Element) {
     range.setEnd(to.node, to.offset);
     return range;
   };
-  return { text, rangeFor };
+  return { text, rangeFor, nodes };
 }
+
+/**
+ * Rendered notes, ledger and planning panels (the regex pack draws them as <details> and data-uw
+ * blocks). Their text isn't story: the automatic pass never touches it, so it gets no marks either.
+ */
+const NOT_STORY_ON_SCREEN = "details, [data-uw]";
 
 /** Which copy of the passage the reader picked, counted in the reply as shown. */
 function occurrenceOf(glow: Range | null, passage: string): number {
@@ -195,17 +201,29 @@ function marksIn(
   phrases: readonly string[],
   checks: readonly SlopCheck[],
 ): SlopMark[] {
-  const { text, rangeFor } = renderedText(content);
+  const { text, rangeFor, nodes } = renderedText(content);
   const marks: SlopMark[] = [];
+  // Italics on screen are a character's thoughts, which the checks read as their own voice.
+  const voiced = new Uint8Array(text.length);
+  const notStory = new Uint8Array(text.length);
+  for (const { node, from } of nodes) {
+    const parent = node.parentElement;
+    const inItalics = parent?.closest("em, i");
+    const inNotes = parent?.closest(NOT_STORY_ON_SCREEN);
+    if (inItalics && content.contains(inItalics)) voiced.fill(1, from, from + node.data.length);
+    if (inNotes && content.contains(inNotes)) notStory.fill(1, from, from + node.data.length);
+  }
   const found = [
     ...findSlopMatches(text, phrases),
     // An echo needs the writer's turn, which the highlighter doesn't read; the automatic pass checks it.
     ...findShapeMatches(
       text,
       checks.filter((check) => check !== "noEcho"),
+      voiced,
     ),
   ];
   for (const match of found) {
+    if (notStory[match.start]) continue;
     const range = rangeFor(match.start, match.end);
     if (range) marks.push({ range, content, messageId, text, start: match.start, end: match.end });
   }
@@ -341,27 +359,34 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
       // The editor's read goes first, so everything it flags is fixed in the same pass. If it fails,
       // the pass goes on with what the list and the patterns found.
       let editor: ReturnType<typeof locateEditorFlags> = [];
+      let read = false;
       if (scan) {
         toastId = toast.loading(localizeUi("ui.chat.forkfix.scanning"));
         try {
-          const read = await api.post<{ flags: Array<{ rule: string; note: string; quote: string }> }>(
+          const result = await api.post<{ flags: Array<{ rule: string; note: string; quote: string }> }>(
             "/fork-fix/scan",
             { chatId, messageId: reply.id, connectionId: scanConnectionId ?? fixConnectionId, debugMode },
           );
-          editor = locateEditorFlags(original, read.flags ?? []);
+          editor = locateEditorFlags(original, result.flags ?? []);
+          read = true;
         } catch (error) {
           console.warn("[fork-fix] The editor's read failed; fixing what the checks found", error);
-          toast.warning(localizeUi("ui.chat.forkfix.scanFailed"), { duration: 6000 });
+          // The failure takes over the loading toast, so the fixing toast after it starts fresh.
+          toast.warning(localizeUi("ui.chat.forkfix.scanFailed"), { id: toastId, duration: 6000 });
+          toastId = undefined;
         }
         if (cancelled) {
-          toast.dismiss(toastId);
+          // dismiss() with no id would clear every toast on screen.
+          if (toastId !== undefined) toast.dismiss(toastId);
           return;
         }
       }
       const passages = autoFixPassages(original, phrases, { ...options, editor });
       if (passages.length === 0) {
-        if (toastId !== undefined)
+        // "Clean" only when the editor actually read it; a failed read already said so.
+        if (read && toastId !== undefined) {
           toast.success(localizeUi("ui.chat.forkfix.scanClean"), { id: toastId, duration: 4000 });
+        }
         return;
       }
       const count = passages.length;
@@ -394,7 +419,11 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
           } else if (!sameTags(before, replacement)) {
             missed.push({ ...passage, reason: "tag" });
           } else {
-            swaps.push({ ...passage, replacement, stillHas: issuesLeft(replacement, phrases, passage.issues) });
+            swaps.push({
+              ...passage,
+              replacement,
+              stillHas: issuesLeft(original, { ...passage, replacement }, phrases, passage.issues),
+            });
           }
         }
         const now = replyById(reply.id);

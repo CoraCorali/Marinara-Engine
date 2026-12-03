@@ -487,15 +487,29 @@ export function autoFixPassages(
 /**
  * What a rewrite still has of the problems its sentence was flagged for: listed phrases, and the
  * pattern checks that flagged it (an echo or an editor's flag can't be re-checked on one sentence).
+ * The checks run with the rewrite back in its reply, so a sentence in the middle of a spoken line
+ * is still read as speech.
  */
-export function issuesLeft(rewrite: string, phrases: readonly string[], flagged: readonly SlopIssue[]): SlopIssue[] {
+export function issuesLeft(
+  original: string,
+  swap: { start: number; end: number; replacement: string },
+  phrases: readonly string[],
+  flagged: readonly SlopIssue[],
+): SlopIssue[] {
   const checks = [...new Set(flagged.map((issue) => issue.kind))].filter(
     (kind): kind is SlopCheck => kind !== "phrase" && kind !== "editor" && kind !== "noEcho",
   );
-  const text = storyOnly(rewrite);
+  const story = storyOnly(replacePassage(original, swap.start, swap.end, swap.replacement));
+  const from = swap.start;
+  const to = swap.start + swap.replacement.length;
   return [
-    ...findSlopMatches(text, phrases).map((match) => ({ kind: "phrase" as const, text: plainBlanks(match.phrase) })),
-    ...findShapeMatches(text, checks).map((match) => match.issue),
+    ...findSlopMatches(story.slice(from, to), phrases).map((match) => ({
+      kind: "phrase" as const,
+      text: plainBlanks(match.phrase),
+    })),
+    ...findShapeMatches(story, checks)
+      .filter((match) => match.start < to && match.end > from)
+      .map((match) => match.issue),
   ];
 }
 

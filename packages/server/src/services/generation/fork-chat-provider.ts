@@ -11,20 +11,29 @@ type ChatLike = { connectionId?: string | null; metadata?: unknown };
 export type ForkChatProvider =
   { ok: true; provider: ReturnType<typeof createLLMProvider>; model: string } | { ok: false; error: string };
 
-/** The chat's own connection, else an explicit one, else the default. "Random" falls to the default. */
+/**
+ * An explicit connection when it still exists, else the chat's own, else the default. "Random"
+ * falls to the default.
+ */
 export async function resolveForkChatProvider(
   db: DB,
   chat: ChatLike,
   requestedConnectionId?: unknown,
 ): Promise<ForkChatProvider> {
   const connections = createConnectionsStorage(db);
+  // A picked connection that was deleted since (a fix or editor's-read model saved in the browser)
+  // falls back to the chat's own, instead of failing every call until the picker is reset.
+  const requested =
+    typeof requestedConnectionId === "string" && requestedConnectionId
+      ? await connections.getWithKey(requestedConnectionId)
+      : null;
   const connectionId =
-    (typeof requestedConnectionId === "string" && requestedConnectionId) ||
+    requested?.id ||
     (chat.connectionId && chat.connectionId !== "random" ? chat.connectionId : "") ||
     (await connections.getDefault())?.id ||
     "";
   if (!connectionId) return { ok: false, error: "No API connection configured for this chat" };
-  const storedConn = await connections.getWithKey(connectionId);
+  const storedConn = requested ?? (await connections.getWithKey(connectionId));
   if (!storedConn) return { ok: false, error: "API connection not found" };
   // The model picked for this chat, when it is this chat's own connection, as generation does.
   const conn = applyChatModelOverride(storedConn, readChatModelOverride(chat));

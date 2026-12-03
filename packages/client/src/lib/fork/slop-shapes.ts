@@ -100,7 +100,7 @@ const SHAPES: ReadonlyArray<{ check: SlopCheck; where: Where; pattern: RegExp }>
     check: "joinedLines",
     where: "narration",
     pattern: new RegExp(
-      `(?<=(?:^|[.!?…])${S}*[*_]*)(?:\\p{Lu}[\\p{L}'’-]*(?:${S}+[\\p{L}'’-]+)?[.!?…][*_]*${S}+){2,}\\p{Lu}[\\p{L}'’-]*(?:${S}+[\\p{L}'’-]+)?[.!?…]`,
+      `(?<=(?:^|[.!?…]["”]?)${S}*[*_]*)(?:\\p{Lu}[\\p{L}'’-]*(?:${S}+[\\p{L}'’-]+)?[.!?…][*_]*${S}+){2,}\\p{Lu}[\\p{L}'’-]*(?:${S}+[\\p{L}'’-]+)?[.!?…]`,
       "gmu",
     ),
   },
@@ -201,32 +201,53 @@ const SHAPES: ReadonlyArray<{ check: SlopCheck; where: Where; pattern: RegExp }>
 ];
 
 /**
- * Which characters sit inside spoken lines. Straight quotes toggle, curly ones open and close, and
- * a blank line always ends a quote, so one stray mark can't turn the rest of a reply into speech.
+ * Which characters are a character's own voice: spoken lines, and thoughts in single-asterisk
+ * italics outside them (Undertow writes thoughts that way, and "she really thinks" in a thought is
+ * how the person talks to themselves). Straight quotes toggle, curly ones open and close, a quote
+ * mark right after a digit is inches (5'10"), and a blank line always ends a quote, so one stray
+ * mark can't turn the rest of a reply into speech. Italics end at any line break; a run of two
+ * asterisks is bold and changes nothing.
  */
 export function dialogueMask(text: string): Uint8Array {
   const mask = new Uint8Array(text.length);
   let inside = false;
+  let thought = false;
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index]!;
-    if (char === "\n" && text[index + 1] === "\n") inside = false;
+    if (char === "\n") {
+      thought = false;
+      if (text[index + 1] === "\n") inside = false;
+    }
+    if (char === "*" && !inside) {
+      let run = 1;
+      while (text[index + run] === "*") run += 1;
+      if (run % 2 === 1) thought = !thought;
+      for (let at = index; at < index + run; at += 1) mask[at] = thought ? 1 : 0;
+      index += run - 1;
+      continue;
+    }
     if (char === "“") inside = true;
-    else if (char === '"') {
+    else if (char === '"' && !/\d/.test(text[index - 1] ?? "")) {
       inside = !inside;
       mask[index] = 1;
       continue;
     }
-    mask[index] = inside || char === "”" ? 1 : 0;
+    mask[index] = inside || thought || char === "”" ? 1 : 0;
     if (char === "”") inside = false;
   }
   return mask;
 }
 
-/** Every place an enabled pattern check fires, in order. */
-export function findShapeMatches(text: string, checks: readonly SlopCheck[]): IssueMatch[] {
+/**
+ * Every place an enabled pattern check fires, in order. `voiced` marks more characters as a
+ * character's own voice: on screen italics are already rendered, so the highlighter passes the
+ * characters it found inside <em>.
+ */
+export function findShapeMatches(text: string, checks: readonly SlopCheck[], voiced?: ArrayLike<number>): IssueMatch[] {
   const wanted = new Set(checks);
   if (!text || wanted.size === 0) return [];
   const mask = dialogueMask(text);
+  if (voiced) for (let index = 0; index < mask.length; index += 1) if (voiced[index]) mask[index] = 1;
   const matches: IssueMatch[] = [];
   for (const { check, where, pattern } of SHAPES) {
     if (!wanted.has(check)) continue;

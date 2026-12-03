@@ -347,6 +347,19 @@ assert.deepEqual(
 assert.deepEqual(shapeKinds('"You\'re safe with us for at least an hour," Mook said.'), []);
 assert.deepEqual(findShapeMatches("He really did.", []), [], "checks that are off never fire");
 assert.deepEqual([...dialogueMask('a "b" c')], [0, 0, 1, 1, 1, 0, 0], "quotes mark speech");
+assert.deepEqual(
+  shapeKinds("*She really thinks she's going out like that.*"),
+  [],
+  "a thought is the character's voice",
+);
+assert.deepEqual(shapeKinds("**He really wanted it.**"), ["sayItOnce"], "bold is not a thought");
+assert.deepEqual(shapeKinds("He stood 6'2\" and really meant it."), ["sayItOnce"], "an inch mark opens no quote");
+assert.deepEqual(shapeKinds('"Go." Slow. Deliberate. Final.'), ["joinedLines"], "stubs right after a line of speech");
+assert.deepEqual(
+  findShapeMatches("She really thinks so.", SLOP_CHECKS, new Uint8Array(21).fill(1)).length,
+  0,
+  "the highlighter can mark rendered italics as voice",
+);
 assert.ok(dialogueMask('"open\n\nnext').at(-1) === 0, "a blank line ends a stray quote");
 
 // The echo check sees the writer's words through a change of person and verb ending.
@@ -403,12 +416,21 @@ assert.deepEqual(
 );
 assert.deepEqual(mixedPassages[3]!.phrases, ["a mix of"], "phrases still travel for the server's retry");
 assert.equal(autoFixPassages(mixed, []).length, 0, "no list and no checks finds nothing");
+const leftOriginal = 'He nodded. "I hear you. It wasn\'t anger, but grief. Okay?"';
+const leftStart = leftOriginal.indexOf("It wasn't");
+const leftEnd = leftOriginal.indexOf("grief.") + "grief.".length;
 assert.deepEqual(
-  issuesLeft("It was grief, not anger, but fine. A mix of it.", ["a mix of"], [{ kind: "sayWhatItIs", text: "x" }]).map(
-    (issue: { kind: string }) => issue.kind,
-  ),
+  issuesLeft(
+    leftOriginal,
+    { start: leftStart, end: leftEnd, replacement: "It was grief, not anger, but fine. Really, a mix of it." },
+    ["a mix of"],
+    [
+      { kind: "sayWhatItIs", text: "x" },
+      { kind: "sayItOnce", text: "x" },
+    ],
+  ).map((issue: { kind: string }) => issue.kind),
   ["phrase", "sayWhatItIs"],
-  "the review re-checks a rewrite for its own problems",
+  'the review re-checks a rewrite in its place: still speech, so its "Really" is how the speaker talks',
 );
 
 // The rewrite request names each problem and explains only the kinds in play.

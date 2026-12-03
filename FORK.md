@@ -1301,6 +1301,15 @@ not to write.
   card, and is told a fixed line never comes out more polished or gentler than the speaker.
 - Matched text shows with plain spaces in labels, and the editor reads plain spaces, even when the
   reply uses Braille blanks.
+- **Sweep fixes (same day).** Thoughts in single-asterisk italics count as the character's own voice,
+  so "she really thinks" in a thought is left alone (bold is not a thought); an inch mark (6'2") no
+  longer opens a quote; stubs right after a line of speech are caught. Review's "Still has" re-checks
+  a rewrite in its place in the reply, so a sentence in the middle of a spoken line is still read as
+  speech. The highlighter skips the rendered notes, ledger and planning panels (the automatic pass
+  never touches them) and reads rendered italics as thoughts. A failed editor's read no longer also
+  says "The reply is clean," and a pass cancelled mid-read no longer clears every toast on screen. A
+  fix or editor's-read model that was deleted falls back to the chat's own model instead of failing
+  every call.
 - **The preset was trimmed to match.** Undertow row 100 cut the rules the fixer now owns (Say what it
   is, Say it once, Joined lines, Plain rhetoric, Plain said, No therapist talk, No briefing, No grading,
   No echo) to one positive line each. The editor's read took over the parts no pattern catches (a fact
