@@ -11927,6 +11927,7 @@
   "ui.chat.forkfix.check.plainSaid": "Plain said",
   "ui.chat.forkfix.check.sayItOnce": "Say it once",
   "ui.chat.forkfix.check.sayWhatItIs": "Say what it is",
+  "ui.chat.forkfix.check.stockShapes": "Stock shapes",
   "ui.chat.forkfix.checksHint": "Sentence shapes the fixer finds and rewrites, named after the Undertow rule each one enforces. Tap one to turn it off.",
   "ui.chat.forkfix.checksTitle": "Pattern checks",
   "ui.chat.forkfix.close": "Close",

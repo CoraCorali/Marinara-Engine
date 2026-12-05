@@ -20,6 +20,7 @@ export const SLOP_CHECKS = [
   "noBriefing",
   "noGrading",
   "ownership",
+  "stockShapes",
   "noEcho",
 ] as const;
 export type SlopCheck = (typeof SLOP_CHECKS)[number];
@@ -157,6 +158,20 @@ const SHAPES: ReadonlyArray<{ check: SlopCheck; where: Where; pattern: RegExp }>
       `\\b(?:said|says|asked|asks|murmured|murmurs|whispered|whispers|replied|replies|muttered|mutters|answered|answers) (?:softly|quietly|gently|darkly|coldly|flatly|lowly|huskily|roughly|evenly|smoothly|slowly|sharply|firmly|tightly|thickly|hoarsely|warmly|dryly|drily)\\b`,
     ),
   },
+  // "he said, his voice easy again", "keeping his voice plain": a voice note hung on the line,
+  // whatever word follows. Gemini's favorite way past the word list above.
+  {
+    check: "plainSaid",
+    where: "narration",
+    pattern: shape(
+      `\\b(?:said|says|asked|asks|murmured|whispered|replied|muttered|answered|added|called|told (?:her|him|them|me|us))(?: (?:over (?:his|her|their) shoulder|again))?, (?:her|his|their) (?:voice|tone) [\\p{L}\\u0027\\u2019-]+`,
+    ),
+  },
+  {
+    check: "plainSaid",
+    where: "narration",
+    pattern: shape(`\\bkeeping (?:her|his|their) (?:voice|tone) [\\p{L}\\u0027\\u2019-]+`),
+  },
 
   // ── No therapist talk ──
   {
@@ -229,6 +244,24 @@ const SHAPES: ReadonlyArray<{ check: SlopCheck; where: Where; pattern: RegExp }>
       `\\b(?:tell|telling|told|talk(?:ing|ed)? (?:to|back|down)|yell(?:ing|ed)?|cuss(?:ing|ed)?|disrespect(?:ing|ed)?|no|nobody|pick(?:ing|ed)? apart|question(?:ing|ed)?|boss(?:ing|ed)?|order(?:ing|ed)?|treat(?:ing|ed)?|call(?:ing|ed)?|curs(?:e|ing|ed)|mouth(?:ing|ed)? off)\\b[^.!?\\n"“”]{0,60}\\b(?:in|under) (?:his|her|their) own (?:damn |goddamn )?(?:${OWNED_PLACES})(?=${S}*[.!?…])`,
     ),
   },
+
+  // ── Stock shapes: a pause timed like a stopwatch ("three seconds", "a heartbeat", "a split second") ──
+  // "for a second" is ordinary talk and stays out; a counted pause or a heartbeat used as a clock
+  // is the habit. Speech keeps its own ("give me two seconds").
+  {
+    check: "stockShapes",
+    where: "narration",
+    pattern: shape(
+      `\\b(?:two|three|four|five|six|seven|eight|nine|ten|a few|a couple(?: of)?|several|\\d+)(?: (?:full|long|slow|more|whole))? (?:seconds|heartbeats|beats)\\b`,
+    ),
+  },
+  {
+    check: "stockShapes",
+    where: "narration",
+    pattern: shape(
+      `\\b(?:a|one|another|half a) (?:long |full )?heartbeat\\b|\\b(?:a split|a fraction of a|half a) second\\b`,
+    ),
+  },
 ];
 
 /**
@@ -289,6 +322,8 @@ export function findShapeMatches(text: string, checks: readonly SlopCheck[], voi
       if (end <= start) continue;
       const spoken = mask[start] === 1;
       if ((where === "narration" && spoken) || (where === "dialogue" && !spoken)) continue;
+      // Two shapes of one check on the same words ("said, his voice low") are one problem.
+      if (matches.some((found) => found.issue.kind === check && found.start < end && start < found.end)) continue;
       matches.push({ start, end, issue: { kind: check, text: plainBlanks(match[0]) } });
     }
   }

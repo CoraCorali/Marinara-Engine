@@ -324,6 +324,13 @@ assert.deepEqual(shapeKinds('"Come here," he said softly.'), ["plainSaid"]);
 assert.deepEqual(shapeKinds('"You\'re safe now," he said.'), ["noTherapistTalk"]);
 assert.deepEqual(shapeKinds('"Here\'s the thing, kiddo."'), ["noBriefing", "noBriefing"]);
 assert.deepEqual(shapeKinds("It wasn't a question. And he meant it."), ["noGrading", "noGrading"]);
+assert.deepEqual(shapeKinds('"Look," Taygen said, his voice easy again.'), ["plainSaid"], "a voice note hung on said");
+assert.deepEqual(shapeKinds("He shrugged, keeping his voice plain."), ["plainSaid"]);
+assert.deepEqual(shapeKinds("He let three seconds pass."), ["stockShapes"], "a stopwatch pause");
+assert.deepEqual(shapeKinds("For a fraction of a second she froze."), ["stockShapes"]);
+assert.deepEqual(shapeKinds("She held still for a second."), [], '"for a second" is ordinary');
+assert.deepEqual(shapeKinds('"Give me two seconds," she said.'), [], "speech keeps its own counts");
+assert.deepEqual(shapeKinds("Her heartbeat thudded in her ears."), [], "a real heartbeat is not a clock");
 // ...and stays quiet on ordinary sentences that look like it.
 assert.deepEqual(shapeKinds("He did not look up, but his jaw tightened."), [], "a negated action is not the shape");
 assert.deepEqual(shapeKinds("She was not hungry, but she ate."), [], "a concession with its own subject is fine");
@@ -552,3 +559,46 @@ assert.ok(
 );
 assert.ok(notesUser!.content.includes("Ownership isn't an argument"));
 console.log("fork fix part, ownership and notes thoughts: ok");
+
+// ── Each detail once: repeat leads for the editor, and the fix log for the next prompt ──
+const { recentRepeats, withFixLog, recentFixesNote } =
+  await import("../../../packages/server/src/services/generation/fork-fix-part.js");
+const earlierReplies = [
+  "<scene_header>Scene: 1</scene_header>His primary phone buzzed against the marble counter. The room stayed quiet except for the hum of the fridge.",
+  "He set his keys down. His primary phone buzzed against the marble counter again.",
+];
+const repeats = recentRepeats(
+  "Kyli laughed. His primary phone buzzed against the marble counter, and he ignored it. It was the same day.",
+  earlierReplies,
+);
+assert.deepEqual(
+  repeats,
+  [{ text: "his primary phone buzzed against the marble counter", replies: 2 }],
+  "one lead per repeated run, and runs of common words (it was the same) are not leads",
+);
+const [, leadUser] = buildSlopScanMessages({ reply: "His primary phone buzzed.", repeats });
+assert.ok(
+  leadUser!.content.includes('<also_in_recent_replies>\n- "his primary phone buzzed against the marble counter" (2 of'),
+);
+const [leadSystem] = buildSlopScanMessages({ reply: "x" });
+assert.ok(leadSystem!.content.includes("- Each detail once:"));
+assert.ok(!buildSlopScanMessages({ reply: "x" })[1]!.content.includes("also_in_recent"), "no block without leads");
+
+let fixLog = withFixLog(undefined, "r1", [
+  { kind: "plainSaid", text: "his voice low" },
+  { kind: "phrase", text: "a beat" },
+  { kind: "editor", text: "q", rule: "Each detail once" },
+  { kind: "editor", text: "q", rule: "A rule nobody named" },
+]);
+fixLog = withFixLog(fixLog, "r2", [{ kind: "plainSaid", text: "said softly" }]);
+fixLog = withFixLog(fixLog, "r2", [{ kind: "stockShapes", text: "three seconds" }]);
+assert.deepEqual(fixLog, [
+  { messageId: "r1", rules: { "Plain said": 1, "stock phrases from the slop list": 1, "Each detail once": 1 } },
+  { messageId: "r2", rules: { "Stock shapes": 1 } },
+]);
+const fixNote = recentFixesNote(fixLog, ["r0", "r1", "r2"]);
+assert.ok(fixNote.includes("Plain said (1)") && fixNote.includes("Stock shapes (1)"));
+assert.ok(!fixNote.includes("a beat") && !fixNote.includes("his voice low"), "rule names only, never the words");
+assert.equal(recentFixesNote(fixLog, ["r3"]), "", "a reply that is gone from the chat drops out");
+assert.equal(recentFixesNote("broken", ["r1"]), "");
+console.log("fork fix part, each detail once and the fix log: ok");

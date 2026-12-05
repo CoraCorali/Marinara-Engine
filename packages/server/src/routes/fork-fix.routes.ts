@@ -20,8 +20,11 @@ import {
   readAutoFixReply,
   readFixPartReply,
   readSlopScanReply,
+  recentRepeats,
   validAutoFixPassages,
   voiceLinesFrom,
+  withFixLog,
+  FIX_LOG_KEY,
   type AutoFixIssue,
   type AutoFixPassage,
 } from "../services/generation/fork-fix-part.js";
@@ -79,11 +82,20 @@ export async function forkFixRoutes(app: FastifyInstance) {
       upTo.filter((row) => row.role !== "user").map((row) => String(row.content ?? "")),
       identity?.name ?? null,
     );
+    // The replies before this one, for the editor's Each detail once leads.
+    const earlierReplies =
+      index > 0
+        ? recent
+            .slice(0, index)
+            .filter((row) => row.role === "assistant" || row.role === "narrator")
+            .map((row) => String(row.content ?? ""))
+        : [];
     return {
       previousTurn: typeof previousTurn === "string" ? previousTurn : null,
       writerName: identity?.name ?? null,
       cardTexts,
       voices,
+      earlierReplies,
     };
   }
 
@@ -207,8 +219,9 @@ export async function forkFixRoutes(app: FastifyInstance) {
   });
 
   // Fork: the automatic slop pass. Every sentence of a finished reply that holds a slop-list phrase
-  // is fixed in one call and handed back by number; like /part it saves nothing, the client splices
-  // through the normal message edit so a reply that changed meanwhile is never overwritten.
+  // is fixed in one call and handed back by number; like /part it leaves the reply alone, the client
+  // splices through the normal message edit so a reply that changed meanwhile is never overwritten.
+  // It only notes in the chat which rules the reply needed, for the next reply's prompt.
   app.post("/auto", async (req, reply) => {
     const body = (req.body ?? {}) as {
       chatId?: unknown;
@@ -366,6 +379,11 @@ export async function forkFixRoutes(app: FastifyInstance) {
         logger.warn(error, "[fork-fix] Automatic slop retry failed; keeping the first rewrites");
       }
     }
+    // Which rules this reply needed, by name, so the next reply's prompt can say so (see recentFixesNote).
+    const fixedIssues = passages.flatMap((passage, index) => (replacements[index] ? (passage.issues ?? []) : []));
+    await chats
+      .patchMetadata(chatId, (meta) => ({ [FIX_LOG_KEY]: withFixLog(meta[FIX_LOG_KEY], messageId, fixedIssues) }))
+      .catch((error: unknown) => logger.warn(error, "[fork-fix] Could not save which rules the fix needed"));
     return {
       replacements: passages.map((passage, index) => ({
         start: passage.start,
@@ -398,13 +416,14 @@ export async function forkFixRoutes(app: FastifyInstance) {
     }
     const resolved = await resolveForkChatProvider(app.db, chat, body.connectionId);
     if (!resolved.ok) return reply.status(400).send({ error: resolved.error });
-    const { previousTurn, writerName, cardTexts, voices } = await fixContext(chat, messageId);
+    const { previousTurn, writerName, cardTexts, voices, earlierReplies } = await fixContext(chat, messageId);
     const messages = buildSlopScanMessages({
       reply: String(message.content ?? ""),
       previousTurn,
       writerName,
       characters: cardTexts,
       voices,
+      repeats: recentRepeats(String(message.content ?? ""), earlierReplies),
     });
     logDebugOverride(
       body.debugMode === true || isDebugAgentsEnabled(),

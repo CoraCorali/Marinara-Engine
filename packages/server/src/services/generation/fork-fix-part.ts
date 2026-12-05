@@ -218,6 +218,10 @@ export const CHECK_FIXES: Record<string, { name: string; fix: string }> = {
     name: "Ownership isn't an argument",
     fix: 'Someone claims a place or thing as theirs mid-argument ("in my own house", "under my roof"). Both people already know it\'s theirs, so cut the claim and let the line go after what the other person did; authority shows in what they do next. Keep the rest of the line in their voice.',
   },
+  stockShapes: {
+    name: "Stock shapes",
+    fix: "A pause timed like a stopwatch (a few seconds, a heartbeat, a fraction of a second). Drop the count and show what fills the moment, or let the next action simply come.",
+  },
   noEcho: {
     name: "No echo",
     fix: "It hands back the writer's own words from their last turn. Keep what happens, told in fresh words of this story's own, without repeating the writer's phrasing or restating what their character did.",
@@ -492,6 +496,11 @@ export const SCAN_RULES: ReadonlyArray<{ name: string; looksFor: string }> = [
     looksFor:
       "a telling word or phrase from the writer's last turn picked up and held up again, or a restatement of what the writer's character just said or did",
   },
+  {
+    name: "Each detail once",
+    looksFor:
+      "a beat the last few replies already used, performed again: the same gesture or expression, a phone or other prop interrupting again, the same background sound filling a pause, the same way of tagging a line. Naming the same room, object or person again so the scene holds together is fine; doing the same beat again is not",
+  },
 ];
 
 /** Most flags one read returns: past this, a reply wants a new swipe, not a line edit. */
@@ -514,8 +523,70 @@ function storyText(reply: string): string {
   );
 }
 
+// ── Each detail once: word runs this reply shares with the last few, as leads for the editor ──
+
+/** Words too common to make a run worth reporting on their own. */
+const COMMON_WORDS = new Set(
+  (
+    "a an the and or but nor so of to in on at for with from into onto over under up down out off back as by " +
+    "his her their its my your our he she they it i you we him them me us was were is are be been being had has have " +
+    "that this these those then than there here just too all way not no did do does what when where while who how if " +
+    "again still one about after before around through against across between"
+  ).split(" "),
+);
+const REPEAT_RUN = 4;
+const REPEAT_REPLIES = 5;
+const MAX_REPEATS = 10;
+
+/**
+ * Word runs of four or more that this reply shares with the last few replies, each with how many of
+ * them used it, most-used first. Leads only: most are a room or a person named again, and the editor
+ * decides which are the same beat done again (a phone buzzing, a mouth twitching, a hum filling a pause).
+ */
+export function recentRepeats(reply: string, earlier: readonly string[]): Array<{ text: string; replies: number }> {
+  const words = (text: string) =>
+    storyText(text)
+      .toLocaleLowerCase()
+      .match(/[\p{L}\p{N}'’]+/gu) ?? [];
+  const run = (list: string[], at: number, size = REPEAT_RUN) => list.slice(at, at + size).join(" ");
+  const seen = new Map<string, number>();
+  for (const text of earlier.slice(-REPEAT_REPLIES)) {
+    const list = words(text);
+    const runs = new Set<string>();
+    for (let at = 0; at + REPEAT_RUN <= list.length; at += 1) runs.add(run(list, at));
+    for (const each of runs) seen.set(each, (seen.get(each) ?? 0) + 1);
+  }
+  const mine = words(reply);
+  const found = new Map<string, number>();
+  let at = 0;
+  while (at + REPEAT_RUN <= mine.length) {
+    const count = seen.get(run(mine, at)) ?? 0;
+    const telling = mine.slice(at, at + REPEAT_RUN).filter((word) => !COMMON_WORDS.has(word)).length >= 2;
+    if (count === 0 || !telling) {
+      at += 1;
+      continue;
+    }
+    // Grow the run while the next four words were also used, so one repeat reads as one lead.
+    let end = at + REPEAT_RUN;
+    let most = count;
+    while (end < mine.length && (seen.get(run(mine, end - REPEAT_RUN + 1)) ?? 0) > 0) {
+      most = Math.max(most, seen.get(run(mine, end - REPEAT_RUN + 1)) ?? 0);
+      end += 1;
+    }
+    const text = mine.slice(at, end).join(" ");
+    found.set(text, Math.max(found.get(text) ?? 0, most));
+    at = end;
+  }
+  return [...found]
+    .map(([text, replies]) => ({ text, replies }))
+    .sort((a, b) => b.replies - a.replies)
+    .slice(0, MAX_REPEATS);
+}
+
 export function buildSlopScanMessages(
-  request: Pick<FixPartRequest, "reply" | "previousTurn" | "writerName" | "characters" | "voices">,
+  request: Pick<FixPartRequest, "reply" | "previousTurn" | "writerName" | "characters" | "voices"> & {
+    repeats?: ReadonlyArray<{ text: string; replies: number }>;
+  },
 ): Array<{ role: "system" | "user"; content: string }> {
   const writer = request.writerName?.trim() || "the writer's character";
   const system = [
@@ -530,11 +601,14 @@ export function buildSlopScanMessages(
     "- The card has the final word on its character: someone the card makes polished, gentle or chatty can talk that way. Judge each line against its speaker's card and voice line.",
     `- ${writer} is the writer's own character. Never flag their lines, and never ask for anything to be written for them.`,
     "- Quote the shortest stretch that carries the problem, at most two sentences from one paragraph, copied character for character from the reply so it can be found again.",
+    "- <also_in_recent_replies> lists word runs this reply shares with the last few replies, and how many of them used each. They are leads for Each detail once, not flags: most are just the same room or person named again.",
     "",
     'Answer with one <flag rule="rule name" note="what is wrong, in a few plain words">exact quote</flag> per problem, using the rule names above, and nothing else. If nothing needs fixing, answer <none/>.',
   ].join("\n");
+  const repeats = (request.repeats ?? []).map((repeat) => `- "${repeat.text}" (${repeat.replies} of the last few)`);
   const user = [
     ...contextBlocks(request),
+    ...(repeats.length > 0 ? [`<also_in_recent_replies>\n${repeats.join("\n")}\n</also_in_recent_replies>`, ""] : []),
     `<reply>\n${storyText(request.reply)}\n</reply>`,
     "",
     "Flag what breaks the rules.",
@@ -569,4 +643,70 @@ export function readSlopScanReply(raw: string): Array<{ rule: string; note: stri
     if (flags.length >= MAX_SCAN_FLAGS) break;
   }
   return flags;
+}
+
+// ── What the fixer had to fix lately, named by rule, for the next reply's prompt ──
+
+/** One reply's fixes: how many sentences each rule needed. */
+export interface ForkFixLogEntry {
+  messageId: string;
+  rules: Record<string, number>;
+}
+
+/** Chat metadata key holding the log, newest last. */
+export const FIX_LOG_KEY = "forkFixLog";
+const FIX_LOG_KEEP = 8;
+/** How many of the newest replies the note counts. */
+const FIX_NOTE_REPLIES = 4;
+const SCAN_RULE_NAMES = new Set(SCAN_RULES.map((rule) => rule.name));
+
+/** The rule a fixed problem broke, as the prompt names it. Never the words themselves, which get copied. */
+export function fixRuleName(issue: AutoFixIssue): string | null {
+  if (issue.kind === "phrase") return "stock phrases from the slop list";
+  if (issue.kind === "editor") return issue.rule && SCAN_RULE_NAMES.has(issue.rule) ? issue.rule : null;
+  return CHECK_FIXES[issue.kind]?.name ?? null;
+}
+
+export function readFixLog(raw: unknown): ForkFixLogEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry) => {
+    const item = (entry ?? {}) as { messageId?: unknown; rules?: unknown };
+    if (typeof item.messageId !== "string" || !item.rules || typeof item.rules !== "object") return [];
+    const rules: Record<string, number> = {};
+    for (const [name, count] of Object.entries(item.rules as Record<string, unknown>)) {
+      if (typeof count === "number" && count > 0) rules[name.slice(0, 60)] = Math.floor(count);
+    }
+    return Object.keys(rules).length > 0 ? [{ messageId: item.messageId, rules }] : [];
+  });
+}
+
+/** The log with this reply's fixes in place of any earlier pass on the same reply. */
+export function withFixLog(raw: unknown, messageId: string, issues: readonly AutoFixIssue[]): ForkFixLogEntry[] {
+  const rules: Record<string, number> = {};
+  for (const issue of issues) {
+    const name = fixRuleName(issue);
+    if (name) rules[name] = (rules[name] ?? 0) + 1;
+  }
+  const kept = readFixLog(raw).filter((entry) => entry.messageId !== messageId);
+  if (Object.keys(rules).length > 0) kept.push({ messageId, rules });
+  return kept.slice(-FIX_LOG_KEEP);
+}
+
+/**
+ * A line for the next reply's prompt naming the rules the fixer enforced in the newest replies still
+ * in the chat, most-needed first. A swiped-away or deleted reply drops out because its id is gone.
+ */
+export function recentFixesNote(raw: unknown, replyIds: readonly string[]): string {
+  const newest = new Set(replyIds.slice(-FIX_NOTE_REPLIES));
+  const totals = new Map<string, number>();
+  for (const entry of readFixLog(raw)) {
+    if (!newest.has(entry.messageId)) continue;
+    for (const [name, count] of Object.entries(entry.rules)) totals.set(name, (totals.get(name) ?? 0) + count);
+  }
+  if (totals.size === 0) return "";
+  const list = [...totals]
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, count]) => `${name} (${count})`)
+    .join(", ");
+  return `A line editor had to rewrite sentences in your last few replies for these rules: ${list}. Write this reply so it needs none of those fixes.`;
 }

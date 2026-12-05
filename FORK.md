@@ -1327,6 +1327,31 @@ not to write.
   restated for weight, stubs in any form, double-negative praise, sentences opening the same way), and
   it reads a narrator inside one character's head as that character thinking.
 
+### Repeats across replies, and telling the model what it needed (2026-12-04)
+
+From Jules's Taygen chat on Neon (32 replies). The pattern checks found only 5 problems in it; what
+was left lived across replies, where no one-reply check can see it ("his primary phone" in 20 replies,
+"the corner of his mouth pulling up" in 7, "quiet except for the hum of" in 7).
+
+- **Each detail once.** A new rule in the editor's read: a beat the last few replies already used,
+  done again (the same gesture, a phone or other prop interrupting again, the same background sound
+  filling a pause, the same way of tagging a line). The editor gets leads under
+  `<also_in_recent_replies>`: runs of four or more words this reply shares with the five replies
+  before it (story text only, runs of common words skipped), with how many of them used each. It is
+  told that most leads are just a room or a person named again, so a counter or a bedroom isn't
+  renamed for variety.
+- **Plain said** also catches a voice note hung on the line, whatever word follows ("he said, his
+  voice easy again", "keeping his voice plain"). Two shapes of one check on the same words count as one.
+- **Stock shapes**, a twelfth check: a pause timed like a stopwatch in narration ("three seconds", "a
+  few seconds", "a heartbeat", "a split second", "a fraction of a second"). "For a second" and counts
+  in speech are left alone. Found 15 in the Taygen chat.
+- **The next reply hears which rules were needed.** After each automatic pass the server notes, in the
+  chat (`forkFixLog`), how many sentences each rule needed for that reply. The fork's note next to the
+  newest turn then names the rules for the four newest replies still in the chat, most-needed first
+  ("Plain said (3), Each detail once (2)"), and never the words themselves, since quoted phrases get
+  copied. A swiped-away reply drops out because its id is gone. After TeleWire TRP-AO's violation loop
+  and Sola V5.1's carried audit issues.
+
 ## Upstream files touched
 
 Fork-only code lives in `packages/client/src/lib/fork/`, `Fork*` components, `packages/shared/src/features/fork-bond-shapes.ts`, `packages/server/src/services/import/fork/`

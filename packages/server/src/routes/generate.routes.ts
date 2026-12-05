@@ -435,6 +435,7 @@ import {
   pinsForReply,
 } from "../services/generation/fork-board-prompt.js";
 import { bondsPromptBlock } from "../services/generation/fork-bonds-prompt.js";
+import { FIX_LOG_KEY, recentFixesNote } from "../services/generation/fork-fix-part.js";
 import { listBondsBeforeTurn, listPairsBeforeTurn, loadBondsAgentState } from "../services/bonds/fork-bond-updates.js";
 import { pairsPromptBlock } from "../services/bonds/fork-bond-pairs.js";
 import { createPhoneStorage } from "../services/phone/fork-phone.js";
@@ -9707,6 +9708,13 @@ export async function generateRoutes(app: FastifyInstance, options: GenerateRout
               pairsPromptBlock(forkPairs, forkNameFor),
               recentChangesPromptBlock(forkRecent, forkBonds, forkPairs, forkNameFor),
               boardPinsNoteLine(forkBoardPins, forkPinNameFor, forkMentionedPinIds),
+              // The rules the slop fixer had to enforce in the newest replies, by name only.
+              recentFixesNote(
+                chatMeta[FIX_LOG_KEY],
+                chatMessages
+                  .filter((message: { role: string }) => message.role === "assistant")
+                  .map((message: { id: string }) => message.id),
+              ),
               // The persona card's "Appearance today" note: hair up, last night's lashes, and so on.
               typeof chatMeta.forkPersonaToday === "string" && chatMeta.forkPersonaToday.trim()
                 ? `${personaName} today: ${chatMeta.forkPersonaToday.trim().slice(0, 400)}`
