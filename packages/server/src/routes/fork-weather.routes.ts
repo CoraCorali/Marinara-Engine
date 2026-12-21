@@ -15,17 +15,7 @@ import {
 } from "../services/weather/fork-season.js";
 import { isDebugAgentsEnabled } from "../config/runtime-config.js";
 import { logDebugOverride, logger } from "../lib/logger.js";
-
-function parseRecord(value: unknown): Record<string, unknown> {
-  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
-  if (typeof value !== "string" || !value.trim()) return {};
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
+import { parseJsonRecord } from "../utils/large-json.js";
 
 export async function forkWeatherRoutes(app: FastifyInstance) {
   const chats = createChatsStorage(app.db);
@@ -43,11 +33,11 @@ export async function forkWeatherRoutes(app: FastifyInstance) {
     const location = typeof scene?.location === "string" ? scene.location : "";
     const key = seasonCacheKey(date, location);
     if (!key) return { season: null, source: "none" };
-    const cached = parseRecord(parseRecord(chat.metadata).forkSeason);
+    const cached = parseJsonRecord(parseJsonRecord(chat.metadata).forkSeason);
     if (cached.key === key && typeof cached.season === "string") return { season: cached.season, source: "cache" };
 
     const fallback = { season: northernSeason(storyMonth(date)), source: "fallback" };
-    const metadata = parseRecord(chat.metadata);
+    const metadata = parseJsonRecord(chat.metadata);
     const resolved =
       (await resolvePickedForkJobProvider(app.db, chat, "season")) ??
       (await resolveChatSummaryConnection({

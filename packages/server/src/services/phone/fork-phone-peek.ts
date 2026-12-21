@@ -12,6 +12,7 @@ import {
 } from "@marinara-engine/shared";
 import { PHONE_PERSONA, type PhoneMessage, type PhoneThread } from "./fork-phone.js";
 import type { PhonePeek } from "./fork-phone-agent.js";
+import { recordOrEmpty } from "@marinara-engine/shared";
 
 export const WRITTEN_THREADS_MAX = 5;
 export const WRITTEN_TEXTS_PER_THREAD = 8;
@@ -27,9 +28,6 @@ export const PEEK_PHOTOS = "photos";
 export const PEEK_LINES_PER_THREAD = 6;
 const MAX_TEXT = 600;
 
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
 function str(value: unknown, max = MAX_TEXT): string {
   return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
 }
@@ -42,9 +40,9 @@ export type WrittenPhones = Record<string, { photos: string[] }>;
 
 export function readWrittenPhones(metadata: Record<string, unknown>): WrittenPhones {
   const written: WrittenPhones = {};
-  for (const [id, value] of Object.entries(record(metadata.forkPhoneWritten)).slice(0, 24)) {
+  for (const [id, value] of Object.entries(recordOrEmpty(metadata.forkPhoneWritten)).slice(0, 24)) {
     written[id] = {
-      photos: list(record(value).photos)
+      photos: list(recordOrEmpty(value).photos)
         .map((photo) => str(photo, 300))
         .filter(Boolean)
         .slice(0, WRITTEN_PHOTOS_MAX),
@@ -69,13 +67,13 @@ export function readWrittenPhone(raw: string, owner: string, sideFor: (name: unk
   const start = raw.indexOf("{");
   const end = raw.lastIndexOf("}");
   if (start < 0 || end <= start) return null;
-  const parsed = record(parseLooseJson(raw.slice(start, end + 1)));
+  const parsed = recordOrEmpty(parseLooseJson(raw.slice(start, end + 1)));
   if (Object.keys(parsed).length === 0) return null;
   const other = (name: unknown) => {
     const side = sideFor(name);
     return side && side !== owner && side !== PHONE_PERSONA ? side : "";
   };
-  const lookRaw = record(parsed.look);
+  const lookRaw = recordOrEmpty(parsed.look);
   const skin = (FORK_PHONE_SKINS as readonly string[]).includes(lookRaw.skin as string) ? lookRaw.skin : undefined;
   const look = skin
     ? normalizeForkPhoneLook({
@@ -87,11 +85,11 @@ export function readWrittenPhone(raw: string, owner: string, sideFor: (name: unk
     : null;
   const seen = new Set<string>();
   const threads = list(parsed.threads)
-    .map(record)
+    .map((item) => recordOrEmpty(item))
     .map((thread) => ({
       with: other(thread.with),
       texts: list(thread.texts)
-        .map(record)
+        .map((item) => recordOrEmpty(item))
         .map((text) => {
           const photo = str(text.photo);
           return {
@@ -110,7 +108,7 @@ export function readWrittenPhone(raw: string, owner: string, sideFor: (name: unk
     look,
     threads,
     drafts: list(parsed.drafts)
-      .map(record)
+      .map((item) => recordOrEmpty(item))
       .map((draft) => ({ to: sideFor(draft.to), body: str(draft.body) }))
       .filter((draft) => draft.to && draft.to !== owner && draft.body)
       .slice(0, WRITTEN_DRAFTS_MAX),
@@ -119,7 +117,7 @@ export function readWrittenPhone(raw: string, owner: string, sideFor: (name: unk
       .filter(Boolean)
       .slice(0, WRITTEN_PHOTOS_MAX),
     calls: list(parsed.calls)
-      .map(record)
+      .map((item) => recordOrEmpty(item))
       .map((call) => ({
         with: other(call.with),
         about: str(call.about, 200),

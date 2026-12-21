@@ -54,6 +54,7 @@ import {
   type PhoneRunPlan,
   type PhoneRunState,
 } from "./fork-phone-agent.js";
+import { parseJsonRecord } from "../../utils/large-json.js";
 
 type ChatRow = NonNullable<Awaited<ReturnType<ReturnType<typeof createChatsStorage>["getById"]>>>;
 
@@ -63,17 +64,6 @@ export class PhoneError extends Error {
     readonly status: number,
   ) {
     super(message);
-  }
-}
-
-function parseRecord(value: unknown): Record<string, unknown> {
-  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
-  if (typeof value !== "string" || !value.trim()) return {};
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
   }
 }
 
@@ -129,7 +119,7 @@ export function createPhoneRunner(db: DB) {
   async function cast(chat: ChatRow) {
     const members: { id: string; name: string; about: string }[] = [];
     for (const id of parseList(chat.characterIds).filter((item): item is string => typeof item === "string")) {
-      const data = parseRecord((await characters.getById(id))?.data);
+      const data = parseJsonRecord((await characters.getById(id))?.data);
       const name = typeof data.name === "string" ? data.name.trim() : "";
       if (!name) continue;
       const about = typeof data.description === "string" ? plainMessageText(data.description).slice(0, 300) : "";
@@ -138,7 +128,7 @@ export function createPhoneRunner(db: DB) {
     const identity = await resolveChatUserIdentity(characters, chat).catch(() => null);
     const personaName = identity?.name?.trim() || "User";
     const nameFor = (id: string) => members.find((member) => member.id === id)?.name ?? "";
-    const contacts = readForkPhoneSettings(parseRecord(chat.metadata)).contacts;
+    const contacts = readForkPhoneSettings(parseJsonRecord(chat.metadata)).contacts;
     /** A contact's "close with" entry as a name: the persona, or a character. */
     const closeName = (id: string) => (id === FORK_PHONE_CONTACT_PERSONA ? personaName : nameFor(id));
     return {
@@ -170,7 +160,7 @@ export function createPhoneRunner(db: DB) {
     const resolved = await resolveChatSummaryConnection({
       chatConnectionId: chat.connectionId && chat.connectionId !== "random" ? chat.connectionId : null,
       defaultConnectionId: (await createConnectionsStorage(db).getDefault())?.id ?? null,
-      chatMetadata: parseRecord(chat.metadata),
+      chatMetadata: parseJsonRecord(chat.metadata),
       connections: createConnectionsStorage(db),
       resolveBaseUrl,
     });
@@ -260,7 +250,7 @@ export function createPhoneRunner(db: DB) {
   async function scene(chatId: string) {
     const latest = (await createGameStateStorage(db).getLatest(chatId)) as Record<string, unknown> | null;
     const present = parseList(latest?.presentCharacters)
-      .map((entry) => parseRecord(entry).characterId)
+      .map((entry) => parseJsonRecord(entry).characterId)
       .filter((id): id is string => typeof id === "string" && Boolean(id));
     const field = (key: string) => (typeof latest?.[key] === "string" ? (latest[key] as string) : "");
     return { date: field("date"), time: field("time"), location: field("location"), present };
@@ -299,7 +289,7 @@ export function createPhoneRunner(db: DB) {
   function answerTexts(chatId: string, side: string, debug: boolean) {
     return withLock(chatId, async () => {
       const chat = await getChat(chatId);
-      const meta = parseRecord(chat.metadata);
+      const meta = parseJsonRecord(chat.metadata);
       if (!readForkPhoneSettings(meta).on) throw new PhoneError("The phone is off for this chat", 400);
       const people = await cast(chat);
       const contact = people.outsider(side);
@@ -525,10 +515,10 @@ export function createPhoneRunner(db: DB) {
       });
     }
     await chats.patchMetadata(chat.id, (meta) => {
-      const phone = parseRecord(meta.forkPhone);
-      const looks = parseRecord(phone.characterLooks);
+      const phone = parseJsonRecord(meta.forkPhone);
+      const looks = parseJsonRecord(phone.characterLooks);
       return {
-        forkPhoneWritten: { ...parseRecord(meta.forkPhoneWritten), [owner.id]: { photos: written.photos } },
+        forkPhoneWritten: { ...parseJsonRecord(meta.forkPhoneWritten), [owner.id]: { photos: written.photos } },
         // The AI picks a phone that suits them, unless you already chose one.
         ...(written.look && !looks[owner.id]
           ? { forkPhone: { ...phone, characterLooks: { ...looks, [owner.id]: written.look } } }
@@ -545,7 +535,7 @@ export function createPhoneRunner(db: DB) {
     async afterReply(chatId: string, replyId: string, debug: boolean) {
       return withLock(chatId, async () => {
         let chat = await getChat(chatId);
-        const meta = parseRecord(chat.metadata);
+        const meta = parseJsonRecord(chat.metadata);
         if (!readForkPhoneSettings(meta).on) return { ran: false, added: [] as PhoneMessage[] };
         await phones.forgetAgentMessages(chatId, [replyId]);
         let state = await withoutDeletedReplies(rewindPhoneRun(readPhoneRunState(meta), [replyId]));
@@ -641,7 +631,8 @@ export function createPhoneRunner(db: DB) {
         plan.state.reachable = answer.reachable.length ? { reply: replyId, ids: answer.reachable } : null;
         // The phone may have been switched off while the agent was thinking.
         chat = await getChat(chatId);
-        if (!readForkPhoneSettings(parseRecord(chat.metadata)).on) return { ran: true, added: [] as PhoneMessage[] };
+        if (!readForkPhoneSettings(parseJsonRecord(chat.metadata)).on)
+          return { ran: true, added: [] as PhoneMessage[] };
         const added = await applyPlan(chatId, plan, replyId, where);
         await saveState(chatId, plan.state);
         return { ran: true, added };
@@ -652,7 +643,7 @@ export function createPhoneRunner(db: DB) {
     async deliverIdle(chatId: string) {
       return withLock(chatId, async () => {
         const chat = await getChat(chatId);
-        const meta = parseRecord(chat.metadata);
+        const meta = parseJsonRecord(chat.metadata);
         if (!readForkPhoneSettings(meta).on) return { added: [] as PhoneMessage[] };
         const state = await withoutDeletedReplies(readPhoneRunState(meta));
         if (!state.queue.some((item) => !item.deliveredAt)) return { added: [] as PhoneMessage[] };
@@ -670,7 +661,7 @@ export function createPhoneRunner(db: DB) {
     async answer(chatId: string) {
       return withLock(chatId, async () => {
         const chat = await getChat(chatId);
-        const state = readPhoneRunState(parseRecord(chat.metadata));
+        const state = readPhoneRunState(parseJsonRecord(chat.metadata));
         if (!state.call || state.call.state !== "ringing") throw new PhoneError("Nobody is calling", 400);
         const card = await phones.getMessage(state.call.id);
         if (!card) {
@@ -701,7 +692,7 @@ export function createPhoneRunner(db: DB) {
     async decline(chatId: string) {
       return withLock(chatId, async () => {
         const chat = await getChat(chatId);
-        const state = readPhoneRunState(parseRecord(chat.metadata));
+        const state = readPhoneRunState(parseJsonRecord(chat.metadata));
         if (!state.call) return { success: true };
         if (await phones.getMessage(state.call.id)) {
           await phones.editMessage(state.call.id, `(missed) ${state.call.about || "a call"}`);
@@ -719,7 +710,7 @@ export function createPhoneRunner(db: DB) {
     async callOut(chatId: string, to: string) {
       return withLock(chatId, async () => {
         const chat = await getChat(chatId);
-        const meta = parseRecord(chat.metadata);
+        const meta = parseJsonRecord(chat.metadata);
         if (!readForkPhoneSettings(meta).on) throw new PhoneError("The phone is off for this chat", 400);
         const state = await withoutLostCall(readPhoneRunState(meta));
         if (state.call) throw new PhoneError("You are already on a call", 400);
@@ -758,7 +749,7 @@ export function createPhoneRunner(db: DB) {
     async say(chatId: string, line: string, debug: boolean) {
       return withLock(chatId, async () => {
         const chat = await getChat(chatId);
-        const state = readPhoneRunState(parseRecord(chat.metadata));
+        const state = readPhoneRunState(parseJsonRecord(chat.metadata));
         if (!state.call || state.call.state !== "live") throw new PhoneError("No call is on the line", 400);
         const card = await phones.getMessage(state.call.id);
         if (!card) {
@@ -833,7 +824,7 @@ export function createPhoneRunner(db: DB) {
     async hangUp(chatId: string) {
       return withLock(chatId, async () => {
         const chat = await getChat(chatId);
-        const state = readPhoneRunState(parseRecord(chat.metadata));
+        const state = readPhoneRunState(parseJsonRecord(chat.metadata));
         if (!state.call) return { success: true };
         const call = state.call;
         const said = (await phones.listMessages(chatId)).some((message) => message.callId === call.id);
@@ -852,7 +843,7 @@ export function createPhoneRunner(db: DB) {
     async peek(chatId: string, characterId: string, debug: boolean) {
       return withLock(chatId, async () => {
         const chat = await getChat(chatId);
-        const meta = parseRecord(chat.metadata);
+        const meta = parseJsonRecord(chat.metadata);
         if (!readForkPhoneSettings(meta).on) throw new PhoneError("The phone is off for this chat", 400);
         const reach = readPhoneRunState(meta).reachable;
         const [latest] = (await chats.listMessagePreviews(chatId, 1)) as { id: string }[];
@@ -863,7 +854,7 @@ export function createPhoneRunner(db: DB) {
         const owner = people.members.find((member) => member.id === characterId);
         if (!owner) throw new PhoneError("That character is not in this chat", 404);
         if (!readWrittenPhones(meta)[characterId]) await writePhone(chat, owner, people, debug);
-        const state = readPhoneRunState(parseRecord((await getChat(chatId)).metadata));
+        const state = readPhoneRunState(parseJsonRecord((await getChat(chatId)).metadata));
         if (!state.peeks.some((peek) => peek.characterId === characterId && peek.reply === reach.reply)) {
           state.peeks.push({
             characterId,
@@ -883,7 +874,7 @@ export function createPhoneRunner(db: DB) {
     /** You opened one of their conversations while peeking: the writer is told its lines. */
     async peekSeen(chatId: string, characterId: string, threadId: string) {
       return withLock(chatId, async () => {
-        const state = readPhoneRunState(parseRecord((await getChat(chatId)).metadata));
+        const state = readPhoneRunState(parseJsonRecord((await getChat(chatId)).metadata));
         const peek = [...state.peeks].reverse().find((entry) => entry.characterId === characterId);
         const screen = [PEEK_DRAFTS, PEEK_CALLS, PEEK_PHOTOS].includes(threadId);
         const thread = screen ? null : await phones.getThread(threadId);
@@ -967,7 +958,7 @@ export function createPhoneRunner(db: DB) {
     /** Turning the phone off drops whatever was waiting and any call. */
     async clearWaiting(chatId: string) {
       const chat = await getChat(chatId);
-      const state = readPhoneRunState(parseRecord(chat.metadata));
+      const state = readPhoneRunState(parseJsonRecord(chat.metadata));
       await saveState(chatId, { ...state, queue: state.queue.filter((item) => item.deliveredAt), call: null });
     },
   };

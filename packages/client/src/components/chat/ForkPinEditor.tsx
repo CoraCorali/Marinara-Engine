@@ -159,7 +159,7 @@ export function ForkPinEditor({
           placeholder={localizeUi("ui.chat.forkboard.captionPlaceholder")}
           onChange={(event) => changeCaption(event.target.value)}
           onBlur={flushCaption}
-          className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--secondary)] px-3 py-2 text-[0.8125rem] leading-snug text-foreground outline-none [field-sizing:content] placeholder:text-[var(--muted-foreground)]"
+          className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--secondary)] px-3 py-2 text-[0.8125rem] leading-snug text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] [field-sizing:content] placeholder:text-[var(--muted-foreground)]"
         />
         <div className="flex items-center gap-2">
           <button

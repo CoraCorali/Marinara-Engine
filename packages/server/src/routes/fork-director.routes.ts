@@ -44,6 +44,7 @@ import { storyNowFromScene } from "../services/board/fork-story-now.js";
 import { createGameStateStorage } from "../services/storage/game-state.storage.js";
 import { isDebugAgentsEnabled } from "../config/runtime-config.js";
 import { logDebugOverride, logger } from "../lib/logger.js";
+import { parseJsonRecord } from "../utils/large-json.js";
 
 const SYSTEM_PROMPT = `You are the Director: the person the Player talks to between takes about their ongoing roleplay story. The Player writes their own character; a separate storyteller model writes every other character and the world. This conversation is off the record. Nothing said here appears in the story, and the characters never learn about it.
 
@@ -64,17 +65,6 @@ The "note" is what the storyteller will be told to do on the next reply. Write i
 
 const MAX_TURNS = 24;
 const MAX_MESSAGE_CHARS = 1500;
-
-function parseRecord(value: unknown): Record<string, unknown> {
-  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
-  if (typeof value !== "string" || !value.trim()) return {};
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
 
 function parseStringList(value: unknown): string[] {
   if (Array.isArray(value)) return value.filter((item): item is string => typeof item === "string");
@@ -155,13 +145,13 @@ export async function forkDirectorRoutes(app: FastifyInstance) {
     if (!resolved.ok) return reply.status(400).send({ error: resolved.error });
 
     // ── The scene: who is in it, who the writer plays, the lore it runs on, and what happened ──
-    const chatMeta = parseRecord(chat.metadata);
+    const chatMeta = parseJsonRecord(chat.metadata);
     const characterIds = parseStringList(chat.characterIds);
     const cardRows = (await Promise.all(characterIds.slice(0, 6).map((id) => characters.getById(id)))).filter(
       (row): row is NonNullable<typeof row> => Boolean(row),
     );
     const cards = cardRows.map((row) => {
-      const card = parseRecord(row.data) as { name?: unknown; description?: unknown; personality?: unknown };
+      const card = parseJsonRecord(row.data) as { name?: unknown; description?: unknown; personality?: unknown };
       return {
         name: card.name,
         description: cardPromptText(String(card.description ?? "")),

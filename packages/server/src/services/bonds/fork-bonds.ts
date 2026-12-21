@@ -28,6 +28,7 @@ import { eq, asc } from "../../db/file-query.js";
 import { fileTable, text, integer } from "../../db/file-schema.js";
 import type { DB } from "../../db/connection.js";
 import { newId, now } from "../../utils/id-generator.js";
+import { parseJsonRecord } from "../../utils/large-json.js";
 
 export const MAX_BONDS_PER_CHAT = 24;
 export const MAX_BOND_FIELD = 400;
@@ -159,19 +160,9 @@ export function cleanFields(kind: ForkBondKind, fields: unknown): Record<string,
   return out;
 }
 
-function parseDetails(raw: unknown): Record<string, unknown> {
-  if (typeof raw !== "string" || !raw.trim()) return {};
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
 export function toBond(row: BondRow): Bond {
   const kind = normalizeForkBondKind(row.kind);
-  const fields = cleanFields(kind, parseDetails(row.details));
+  const fields = cleanFields(kind, parseJsonRecord(row.details));
   // A bond from the first version carries only a note. It becomes the heart of the card (or the
   // first field the kind has) instead of disappearing.
   const legacyNote = (row.note ?? "").trim();

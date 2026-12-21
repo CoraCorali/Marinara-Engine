@@ -6,6 +6,7 @@
 // its reply is swiped or deleted.
 import { PHONE_CONTACT, PHONE_PERSONA, PHONE_UNKNOWN, type PhoneMessage, type PhoneThread } from "./fork-phone.js";
 import { phoneVoiceRule } from "./fork-phone-prompt.js";
+import { recordOrEmpty } from "@marinara-engine/shared";
 
 /** Texts and calls from characters to the persona per story day, whatever the agent asks for. */
 export const PHONE_DAILY_CAP = 10;
@@ -74,9 +75,6 @@ export type PhonePeek = {
 
 export const PHONE_PEEKS_KEPT = 6;
 
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
 function str(value: unknown, max = MAX_AGENT_TEXT): string {
   return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
 }
@@ -86,7 +84,7 @@ function list(value: unknown): unknown[] {
 
 export function readPhoneRunState(metadata: Record<string, unknown>): PhoneRunState {
   const queue = list(metadata.forkPhoneQueue)
-    .map(record)
+    .map((item) => recordOrEmpty(item))
     .filter((item) => typeof item.id === "string" && typeof item.from === "string")
     .map((item) => ({
       id: String(item.id),
@@ -98,13 +96,13 @@ export function readPhoneRunState(metadata: Record<string, unknown>): PhoneRunSt
       after: Math.min(3, Math.max(1, Number(item.after) || 1)),
       deliveredAt: str(item.deliveredAt, 120),
     }));
-  const call = record(metadata.forkPhoneCall);
-  const reachable = record(metadata.forkPhoneReachable);
+  const call = recordOrEmpty(metadata.forkPhoneCall);
+  const reachable = recordOrEmpty(metadata.forkPhoneReachable);
   return {
     queue,
     runs: list(metadata.forkPhoneRuns).filter((id): id is string => typeof id === "string"),
     log: list(metadata.forkPhoneLog)
-      .map(record)
+      .map((item) => recordOrEmpty(item))
       .map((entry) => ({
         reply: str(entry.reply, 120),
         day: str(entry.day, 120),
@@ -127,7 +125,7 @@ export function readPhoneRunState(metadata: Record<string, unknown>): PhoneRunSt
         ? { reply: reachable.reply, ids: list(reachable.ids).filter((id): id is string => typeof id === "string") }
         : null,
     peeks: list(metadata.forkPhonePeeks)
-      .map(record)
+      .map((item) => recordOrEmpty(item))
       .filter((peek) => typeof peek.characterId === "string" && typeof peek.reply === "string")
       .map((peek) => ({
         characterId: String(peek.characterId),
@@ -298,7 +296,7 @@ export function readPhoneAgentAnswer(
   if (start < 0 || end <= start) return empty;
   let parsed: Record<string, unknown>;
   try {
-    parsed = record(JSON.parse(raw.slice(start, end + 1)));
+    parsed = recordOrEmpty(JSON.parse(raw.slice(start, end + 1)));
   } catch {
     return empty;
   }
@@ -318,10 +316,10 @@ export function readPhoneAgentAnswer(
   };
   // A contact reaches only those they are close with; the story saying they did always counts.
   const reaches = (from: string, to: string, story = false) => story || contactCloseWith.get(from)?.has(to) !== false;
-  const queue = record(parsed.queue);
+  const queue = recordOrEmpty(parsed.queue);
   return {
     texts: list(parsed.texts)
-      .map(record)
+      .map((item) => recordOrEmpty(item))
       .map((item) => ({
         from: textSender(sideFor(item.from), item.unsaved === true),
         body: str(item.body),
@@ -335,7 +333,7 @@ export function readPhoneAgentAnswer(
           reaches(item.from, "persona", item.story),
       ),
     calls: list(parsed.calls)
-      .map(record)
+      .map((item) => recordOrEmpty(item))
       .map((item) => ({
         from: textSender(sideFor(item.from), item.unsaved === true),
         about: str(item.about, 200),
@@ -350,7 +348,7 @@ export function readPhoneAgentAnswer(
       ),
     // Between others only: a card character on one side, never the persona.
     threads: list(parsed.threads)
-      .map(record)
+      .map((item) => recordOrEmpty(item))
       .map((item) => ({ from: sideFor(item.from), to: sideFor(item.to), body: str(item.body) }))
       .filter(
         (item) =>
@@ -365,7 +363,7 @@ export function readPhoneAgentAnswer(
           reaches(item.to, item.from),
       ),
     drafts: list(parsed.drafts)
-      .map(record)
+      .map((item) => recordOrEmpty(item))
       .map((item) => ({ from: sideFor(item.from), to: sideFor(item.to), body: str(item.body) }))
       .filter((item) => isCast(item.from) && item.to && item.to !== item.from && item.body),
     send: list(queue.send).filter((id): id is string => typeof id === "string"),
@@ -719,7 +717,7 @@ export function readContactReply(raw: string): string[] {
   let texts: unknown[] = [];
   if (start >= 0 && end > start) {
     try {
-      texts = list(record(JSON.parse(raw.slice(start, end + 1))).texts);
+      texts = list(recordOrEmpty(JSON.parse(raw.slice(start, end + 1))).texts);
     } catch {
       texts = [];
     }

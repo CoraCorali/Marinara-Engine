@@ -836,7 +836,7 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
                 rows={2}
                 onChange={(event) => setInstruction(event.target.value)}
                 placeholder={localizeUi("ui.chat.forkfix.whatToChange")}
-                className="w-full resize-none rounded-2xl bg-[var(--secondary)] px-3.5 py-2.5 text-[0.8125rem] text-foreground outline-none"
+                className="w-full resize-none rounded-2xl bg-[var(--secondary)] px-3.5 py-2.5 text-[0.8125rem] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
               />
 
               <div className="flex gap-2">
@@ -1166,7 +1166,7 @@ function SlopListEditor({ latestReply, onReview }: { latestReply: string; onRevi
         <select
           value={fixConnectionId && connections.some((c) => c.id === fixConnectionId) ? fixConnectionId : ""}
           onChange={(event) => setFixConnectionId(event.target.value || null)}
-          className="min-h-9 w-full rounded-lg bg-[var(--background)] px-2 text-[0.8125rem] font-normal text-foreground outline-none"
+          className="min-h-9 w-full rounded-lg bg-[var(--background)] px-2 text-[0.8125rem] font-normal text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
         >
           <option value="">{localizeUi("ui.chat.forkfix.fixModelSameAsChat")}</option>
           {connectionOptions}
@@ -1214,7 +1214,7 @@ function SlopListEditor({ latestReply, onReview }: { latestReply: string; onRevi
           <select
             value={scanConnectionId && connections.some((c) => c.id === scanConnectionId) ? scanConnectionId : ""}
             onChange={(event) => setScanConnectionId(event.target.value || null)}
-            className="min-h-9 w-full rounded-lg bg-[var(--background)] px-2 text-[0.8125rem] font-normal text-foreground outline-none"
+            className="min-h-9 w-full rounded-lg bg-[var(--background)] px-2 text-[0.8125rem] font-normal text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
           >
             <option value="">{localizeUi("ui.chat.forkfix.scanModelSameAsFixes")}</option>
             {connectionOptions}
@@ -1235,7 +1235,7 @@ function SlopListEditor({ latestReply, onReview }: { latestReply: string; onRevi
                 value={jobModels[job] && connections.some((c) => c.id === jobModels[job]) ? jobModels[job] : ""}
                 disabled={setJobModels.isPending}
                 onChange={(event) => setJobModels.mutate({ ...jobModels, [job]: event.target.value })}
-                className="min-h-9 w-full rounded-lg bg-[var(--background)] px-2 text-[0.8125rem] font-normal text-foreground outline-none"
+                className="min-h-9 w-full rounded-lg bg-[var(--background)] px-2 text-[0.8125rem] font-normal text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
               >
                 <option value="">{localizeUi("ui.chat.forkjobs.usual")}</option>
                 {connectionOptions}
@@ -1270,7 +1270,7 @@ function SlopListEditor({ latestReply, onReview }: { latestReply: string; onRevi
           value={adding}
           onChange={(event) => setAdding(event.target.value)}
           placeholder={localizeUi("ui.chat.forkfix.addPhrasePlaceholder")}
-          className="min-h-9 min-w-0 flex-1 rounded-xl bg-[var(--secondary)] px-3 text-[0.8125rem] text-foreground outline-none"
+          className="min-h-9 min-w-0 flex-1 rounded-xl bg-[var(--secondary)] px-3 text-[0.8125rem] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
         />
         <button
           type="submit"

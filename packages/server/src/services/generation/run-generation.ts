@@ -9123,13 +9123,10 @@ export function createGenerationRunner(
         }
 
         // Fork: macros in a preset's prefill ({{char}}) are resolved like the rest of the prompt, so
-
         // neither the model nor the saved reply sees them raw.
-
         if (assistantPrefill.includes("{{")) {
           assistantPrefill = resolveMacros(assistantPrefill, promptMacroContext, { trimResult: false });
         }
-
         const tailMessages = appendGenerationTailMessages(finalMessages, {
           // Fork: Continue appends to a reply that already began, so the prefill is not sent (or
           // written into the middle of the saved message) again.

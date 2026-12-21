@@ -175,7 +175,7 @@ interface Props {
 }
 
 const SELECT_CLASS =
-  "min-h-9 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--secondary)] px-2.5 text-xs font-semibold text-foreground outline-none";
+  "min-h-9 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--secondary)] px-2.5 text-xs font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]";
 
 function Portrait({ name, avatarUrl, size }: { name: string; avatarUrl?: string | null; size: "sm" | "lg" }) {
   return (
@@ -236,7 +236,7 @@ function FieldBox({
         onCommit={onCommit}
         rows={mini ? 3 : 2}
         placeholder={localizeUi("ui.chat.forkbonds.fieldEmpty")}
-        className="min-h-[2.5rem] w-full resize-none bg-transparent text-[0.8125rem] leading-snug text-foreground outline-none [field-sizing:content] placeholder:italic placeholder:text-[var(--muted-foreground)]"
+        className="min-h-[2.5rem] w-full resize-none bg-transparent text-[0.8125rem] leading-snug text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] [field-sizing:content] placeholder:italic placeholder:text-[var(--muted-foreground)]"
       />
     </div>
   );
@@ -285,7 +285,7 @@ function MomentRow({
         rows={2}
         placeholder={localizeUi("ui.chat.forkbonds.momentPlaceholder")}
         aria-label={localizeUi("ui.chat.forkbonds.momentCaption")}
-        className="w-full resize-none bg-transparent text-[0.8125rem] italic leading-snug text-foreground outline-none [field-sizing:content] placeholder:text-[var(--muted-foreground)]"
+        className="w-full resize-none bg-transparent text-[0.8125rem] italic leading-snug text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] [field-sizing:content] placeholder:text-[var(--muted-foreground)]"
       />
     </li>
   );
@@ -369,7 +369,7 @@ function BondCard({
                 onCommit={(route) => patch({ route })}
                 placeholder={localizeUi("ui.chat.forkbonds.routePlaceholder")}
                 aria-label={localizeUi("ui.chat.forkbonds.route")}
-                className="min-h-9 min-w-0 flex-1 bg-transparent text-[0.8125rem] font-bold text-foreground outline-none placeholder:font-normal placeholder:text-[var(--muted-foreground)]"
+                className="min-h-9 min-w-0 flex-1 bg-transparent text-[0.8125rem] font-bold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] placeholder:font-normal placeholder:text-[var(--muted-foreground)]"
               />
             </div>
           )}
@@ -381,7 +381,7 @@ function BondCard({
               onCommit={(label) => patch({ label })}
               aria-label={localizeUi("ui.chat.forkbonds.whoThisIs")}
               placeholder={localizeUi("ui.chat.forkbonds.whoIsIt")}
-              className="fork-keep-size min-h-9 min-w-0 flex-1 bg-transparent text-base font-extrabold text-foreground outline-none"
+              className="fork-keep-size min-h-9 min-w-0 flex-1 bg-transparent text-base font-extrabold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             />
           </div>
 
@@ -757,7 +757,7 @@ export function ForkBondsPanel({ chatId, cast }: Props) {
           id="fork-bonds-add"
           value={adding}
           onChange={(event) => setAdding(event.target.value)}
-          className="min-h-9 flex-1 rounded-full border border-[var(--border)] bg-[var(--secondary)] px-3 text-xs font-semibold text-foreground outline-none"
+          className="min-h-9 flex-1 rounded-full border border-[var(--border)] bg-[var(--secondary)] px-3 text-xs font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
         >
           <option value="">{localizeUi("ui.chat.forkbonds.trackSomeone")}</option>
           {untracked.map((member) => (

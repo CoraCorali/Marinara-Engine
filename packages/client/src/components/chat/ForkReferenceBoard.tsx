@@ -463,7 +463,7 @@ export function ForkReferenceBoard({ chatScope, personaScope, personaName = "", 
               id="fork-board-sort"
               value={sort}
               onChange={(event) => setSort(event.target.value as SortMode)}
-              className="min-h-9 rounded-xl bg-[var(--secondary)] px-2.5 text-xs font-semibold text-foreground outline-none"
+              className="min-h-9 rounded-xl bg-[var(--secondary)] px-2.5 text-xs font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
               {(Object.keys(SORT_LABEL_KEYS) as SortMode[]).map((mode) => (
                 <option key={mode} value={mode}>

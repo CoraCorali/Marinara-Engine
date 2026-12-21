@@ -86,7 +86,7 @@ function OutfitName({ outfit }: { outfit: ClosetOutfit }) {
       onBlur={flush}
       maxLength={60}
       aria-label={localizeUi("ui.chat.forkcloset.outfitName")}
-      className="min-h-9 w-full rounded-xl border border-[var(--border)] bg-[var(--secondary)] px-3 text-[0.8125rem] font-semibold text-foreground outline-none"
+      className="min-h-9 w-full rounded-xl border border-[var(--border)] bg-[var(--secondary)] px-3 text-[0.8125rem] font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
     />
   );
 }
@@ -468,7 +468,7 @@ export function ForkCloset({
             onChange={(event) => setLookName(event.target.value)}
             maxLength={60}
             aria-label={localizeUi("ui.chat.forkcloset.outfitName")}
-            className="min-h-9 w-full rounded-xl border border-[var(--border)] bg-[var(--secondary)] px-3 text-[0.8125rem] font-semibold text-foreground outline-none"
+            className="min-h-9 w-full rounded-xl border border-[var(--border)] bg-[var(--secondary)] px-3 text-[0.8125rem] font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
           />
           <button
             type="button"

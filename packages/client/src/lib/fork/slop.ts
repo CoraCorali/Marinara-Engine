@@ -7,6 +7,7 @@ import {
   type SlopCheck,
   type SlopIssue,
 } from "./slop-shapes";
+import { escapeRegExp } from "@marinara-engine/shared";
 
 /**
  * Undertow's word list, moved here from the preset's Hard Lines so there is one master list: the
@@ -171,10 +172,6 @@ export interface TextMatch {
   start: number;
   end: number;
   phrase: string;
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /**

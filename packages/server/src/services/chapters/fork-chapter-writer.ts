@@ -30,6 +30,7 @@ import {
   readEarlierRecap,
   type Chapter,
 } from "./fork-chapters.js";
+import { parseJsonRecord } from "../../utils/large-json.js";
 
 type ChatRow = NonNullable<Awaited<ReturnType<ReturnType<typeof createChatsStorage>["getById"]>>>;
 type MessageRow = Awaited<ReturnType<ReturnType<typeof createChatsStorage>["listMessages"]>>[number];
@@ -40,17 +41,6 @@ export class ChapterError extends Error {
     readonly status: number,
   ) {
     super(message);
-  }
-}
-
-function parseRecord(value: unknown): Record<string, unknown> {
-  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
-  if (typeof value !== "string" || !value.trim()) return {};
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
   }
 }
 
@@ -68,7 +58,7 @@ function parseIds(value: unknown): string[] {
 /** What a reader of the chat sees: no system rows, nothing hidden from the user or command-only. */
 function isStoryMessage(message: MessageRow): boolean {
   if (message.role === "system") return false;
-  const extra = parseRecord(message.extra);
+  const extra = parseJsonRecord(message.extra);
   return extra.hiddenFromUser !== true && extra.commandOnly !== true;
 }
 
@@ -90,7 +80,7 @@ export function createChapterWriter(db: DB) {
     const resolved = await resolveChatSummaryConnection({
       chatConnectionId: chat.connectionId && chat.connectionId !== "random" ? chat.connectionId : null,
       defaultConnectionId: (await createConnectionsStorage(db).getDefault())?.id ?? null,
-      chatMetadata: parseRecord(chat.metadata),
+      chatMetadata: parseJsonRecord(chat.metadata),
       connections: createConnectionsStorage(db),
       resolveBaseUrl,
     });
@@ -102,7 +92,7 @@ export function createChapterWriter(db: DB) {
     const names = new Map<string, string>();
     for (const id of parseIds(chat.characterIds)) {
       const row = await characters.getById(id);
-      const name = row ? parseRecord(row.data).name : null;
+      const name = row ? parseJsonRecord(row.data).name : null;
       if (typeof name === "string" && name.trim()) names.set(id, name.trim());
     }
     const identity = await resolveChatUserIdentity(characters, chat).catch(() => null);
@@ -210,7 +200,7 @@ export function createChapterWriter(db: DB) {
 
   /** Merges the oldest recaps into one once the whole ones outgrow the budget. Never throws. */
   async function mergeEarlierIfNeeded(chat: ChatRow, all: readonly Chapter[], debug: boolean): Promise<void> {
-    const earlier = readEarlierRecap(parseRecord(chat.metadata));
+    const earlier = readEarlierRecap(parseJsonRecord(chat.metadata));
     if (!needsEarlierMerge(all, earlier)) return;
     try {
       // The two newest recaps always stay whole.
@@ -237,7 +227,7 @@ export function createChapterWriter(db: DB) {
 
   /** A change to a merged chapter means the "Earlier" recap no longer matches it. */
   async function dropEarlierFrom(chat: ChatRow, number: number): Promise<void> {
-    const earlier = readEarlierRecap(parseRecord(chat.metadata));
+    const earlier = readEarlierRecap(parseJsonRecord(chat.metadata));
     if (earlier && number <= earlier.through) {
       await chats.patchMetadata(chat.id, () => ({ forkChaptersEarlier: null }));
     }

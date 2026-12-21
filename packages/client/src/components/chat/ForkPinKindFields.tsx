@@ -35,7 +35,7 @@ const CHIP =
 const CHIP_ON = "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]";
 const CHIP_OFF = "border-[var(--border)] text-foreground/85 hover:bg-foreground/10";
 const FIELD =
-  "w-full rounded-xl border border-[var(--border)] bg-[var(--secondary)] px-3 py-2 text-[0.8125rem] leading-snug text-foreground outline-none placeholder:text-[var(--muted-foreground)]";
+  "w-full rounded-xl border border-[var(--border)] bg-[var(--secondary)] px-3 py-2 text-[0.8125rem] leading-snug text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] placeholder:text-[var(--muted-foreground)]";
 
 type Localize = (key: string, options?: Record<string, unknown>) => string;
 
@@ -439,7 +439,7 @@ function ThingFields({
               onChange={(event) =>
                 saveDetails("holder", event.target.value ? `${FORK_THING_AT_PLACE}${event.target.value}` : null)
               }
-              className="min-h-8 min-w-0 flex-1 rounded-xl bg-[var(--secondary)] px-2 text-xs font-semibold text-foreground outline-none"
+              className="min-h-8 min-w-0 flex-1 rounded-xl bg-[var(--secondary)] px-2 text-xs font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
               <option value="">{localizeUi("ui.chat.forkboard.holderAtPlaceNone")}</option>
               {places.map((place) => (
@@ -467,7 +467,7 @@ function ThingFields({
           <select
             value={inside}
             onChange={(event) => saveDetails("inside", event.target.value || null)}
-            className="min-h-8 w-full rounded-xl bg-[var(--secondary)] px-2 text-xs font-semibold text-foreground outline-none"
+            className="min-h-8 w-full rounded-xl bg-[var(--secondary)] px-2 text-xs font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
           >
             <option value="">{localizeUi("ui.chat.forkboard.insideNone")}</option>
             {containers.map((thing) => (
@@ -517,7 +517,7 @@ function ThingFields({
               value={feelingWho}
               onChange={(event) => setFeelingWho(event.target.value)}
               aria-label={localizeUi("ui.chat.forkboard.feelingWho")}
-              className="min-h-8 rounded-xl bg-[var(--secondary)] px-2 text-xs font-semibold text-foreground outline-none"
+              className="min-h-8 rounded-xl bg-[var(--secondary)] px-2 text-xs font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
               {people.map((person) => (
                 <option key={person.id} value={person.id}>
@@ -769,7 +769,7 @@ function VibeFields({
                 onKeyDown={(event) => {
                   if (event.key === "Enter") addWord();
                 }}
-                className="min-h-8 w-28 rounded-full border border-dashed border-[var(--border)] bg-[var(--secondary)] px-3 text-xs text-foreground outline-none"
+                className="min-h-8 w-28 rounded-full border border-dashed border-[var(--border)] bg-[var(--secondary)] px-3 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
               />
               <button
                 type="button"

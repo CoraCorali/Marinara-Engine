@@ -310,7 +310,7 @@ export function ForkDirectorPanel({
             }
           }}
           placeholder={localizeUi("ui.chat.forkdirector.talkItOut")}
-          className="max-h-30 min-h-9 flex-1 resize-none rounded-2xl bg-[var(--secondary)] px-4 py-3 text-[0.8125rem] text-foreground outline-none"
+          className="max-h-30 min-h-9 flex-1 resize-none rounded-2xl bg-[var(--secondary)] px-4 py-3 text-[0.8125rem] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
         />
         <button
           type="button"
@@ -344,7 +344,7 @@ export function ForkDirectorPanel({
             rows={2}
             onChange={(event) => onChange(turns, event.target.value)}
             placeholder={localizeUi("ui.chat.forkdirector.notePlaceholder")}
-            className="w-full resize-none bg-transparent font-mono text-[0.8125rem] leading-relaxed text-[#f5f2ea] outline-none [field-sizing:content] placeholder:text-[#f5f2ea]/45"
+            className="w-full resize-none bg-transparent font-mono text-[0.8125rem] leading-relaxed text-[#f5f2ea] outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] [field-sizing:content] placeholder:text-[#f5f2ea]/45"
           />
           <div className="mt-2 flex gap-2">
             <button

@@ -2,6 +2,7 @@
 // Fork: the weather panel's choices, and what they do to the weather (see FORK.md)
 // ──────────────────────────────────────────────
 import { resolveWeatherRenderConfig, type WeatherParticle, type WeatherRenderConfig } from "../weather-renderer";
+import { clamp } from "@marinara-engine/shared";
 
 /** Weather you can pick by hand. Each is the line the story's tracker would have written for it. */
 export const WEATHER_PICKS = [
@@ -133,8 +134,6 @@ export function effectiveWeatherInput(
     time: prefs.time === "story" ? story.time : TIME_PHRASES[prefs.time],
   };
 }
-
-const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 /**
  * The renderer's config with the panel's sliders and switches applied. Amount scales every layer's

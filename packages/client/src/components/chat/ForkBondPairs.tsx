@@ -37,7 +37,7 @@ const KIND_LABEL_KEYS: Record<ForkBondKind, string> = {
 };
 
 const SELECT_CLASS =
-  "min-h-8 min-w-0 rounded-full border border-[var(--border)] bg-[var(--secondary)] px-2.5 text-xs font-semibold text-foreground outline-none";
+  "min-h-8 min-w-0 rounded-full border border-[var(--border)] bg-[var(--secondary)] px-2.5 text-xs font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]";
 
 function Face({ member }: { member: CastMember | undefined }) {
   return (
@@ -73,7 +73,7 @@ function SideLine({
         onBlur={flush}
         placeholder={localizeUi("ui.chat.forkbonds.pairSidePlaceholder", { name: member?.name ?? "" })}
         aria-label={localizeUi("ui.chat.forkbonds.pairSideLabel", { name: member?.name ?? "" })}
-        className="min-h-7 w-full resize-none bg-transparent py-1 text-xs leading-snug text-foreground outline-none [field-sizing:content] placeholder:text-[var(--muted-foreground)]"
+        className="min-h-7 w-full resize-none bg-transparent py-1 text-xs leading-snug text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] [field-sizing:content] placeholder:text-[var(--muted-foreground)]"
       />
     </label>
   );
