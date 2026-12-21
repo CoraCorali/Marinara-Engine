@@ -1,5 +1,5 @@
 import { sceneWeatherCategory, type SceneShelter, type SceneWeatherCategory } from "@marinara-engine/shared";
-// ── Particle types ──
+// Particle types
 export interface WeatherParticle {
   x: number;
   y: number;
@@ -222,7 +222,7 @@ function seasonLayers(season: WeatherSeason | null, base: WeatherParticle["type"
   }
 }
 
-// ── Map time of day → tint + fireflies ──
+// Map time of day → tint + fireflies
 type CelestialBody = "sun" | "moon" | "none";
 
 function isFalling(type?: WeatherParticle["type"]): boolean {
@@ -442,7 +442,7 @@ export function paintedWeatherRenderConfig(config: WeatherRenderConfig, shelter:
   return { ...config, ...sky, count: Math.round(config.count / 3) };
 }
 
-// ── Create particle ──
+// Create particle
 export function createWeatherParticle(
   type: WeatherParticle["type"],
   w: number,
@@ -711,7 +711,7 @@ export function stepWeatherParticles(
   }
 }
 
-// ── Draw helpers ──
+// Draw helpers
 
 /** The visible alpha of a particle: zero once it has faded out or has not faded in yet. */
 /**
@@ -1022,7 +1022,7 @@ export function drawWeatherParticle(ctx: WeatherCanvasContext, p: WeatherParticl
   ctx.globalAlpha = 1;
 }
 
-// ── Celestial drawing helpers ──
+// Celestial drawing helpers
 
 /** Get sun/moon X position based on hour. Maps 6:00→left edge, 12:00→center, 18:00→right edge. */
 export function weatherCelestialX(hour: number, w: number): number {
@@ -1068,7 +1068,6 @@ export function drawWeatherSun(
     ctx.fillRect(0, 0, w, h);
   }
 
-  // Outer glow
   const outerGlow = ctx.createRadialGradient(x, y, radius * 0.5, x, y, radius * 4);
   outerGlow.addColorStop(0, sunsetGlow ? "rgba(255,120,40,0.15)" : "rgba(255,240,180,0.12)");
   outerGlow.addColorStop(0.5, sunsetGlow ? "rgba(255,80,20,0.05)" : "rgba(255,240,180,0.04)");
