@@ -657,9 +657,13 @@ async function importSTChatInto(
               ? stMsg.extra.marinara_character_id
               : null;
         // Fork: an exported id belongs to the install it came from; it is trusted only when it is one
-        // of this chat's characters, otherwise the speaker map and the chosen character decide.
+        // of this chat's characters, or one the exported cast links to a character here (it is renamed
+        // to the local id below). Otherwise the speaker map and the chosen character decide.
         const exportedCharacterId =
-          rawExportedCharacterId && characterIds.includes(rawExportedCharacterId) ? rawExportedCharacterId : null;
+          rawExportedCharacterId &&
+          (characterIds.includes(rawExportedCharacterId) || characterLinks.has(rawExportedCharacterId))
+            ? rawExportedCharacterId
+            : null;
         if (opts?.speakerMap) {
           // Group chat: look up speaker
           const importedSpeakerId =

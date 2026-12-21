@@ -39,7 +39,8 @@ assert.equal(shared.backgroundWeatherVersion("drizzle and rain"), "rain");
 // Drizzle is rain: the dropdown, the drawing and the background version all read it as rain.
 assert.equal(shared.sceneWeatherCategory("Light drizzle"), "rain");
 assert.equal(shared.backgroundWeatherVersion("light drizzle"), "rain");
-assert.equal(resolveWeatherRenderConfig("drizzling", "noon").type, "rain");
+// Fork: drizzle has its own lighter particle; the background version and category stay "rain".
+assert.equal(resolveWeatherRenderConfig("drizzling", "noon").type, "drizzle");
 assert.equal(resolveWeatherRenderConfig("light drizzle", "noon").isClearSky, false);
 assert.equal(shared.backgroundWeatherVersion("Sunny"), "");
 assert.equal(shared.backgroundWeatherVersion("windy"), "", "wind keeps the plain picture");

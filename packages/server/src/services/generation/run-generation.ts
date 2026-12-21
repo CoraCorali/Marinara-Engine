@@ -3649,7 +3649,7 @@ export function createGenerationRunner(
           ...(input.regenerateMessageId ? [input.regenerateMessageId] : []),
           ...forkChapterMessageIds,
         ];
-        const activeChatSummarySource = advancedMemoryEnabled
+        const rollingChatSummarySource = advancedMemoryEnabled
           ? { text: null, layout: null, recalledSummaries: null, picks: [] }
           : await resolveRoleplayChatSummaryPromptSource({
               includeHeaders: resolveEffectiveChatSummaryIncludeHeaders(
@@ -3671,11 +3671,16 @@ export function createGenerationRunner(
             });
         // Fork: the finished chapters' recaps lead the summary. With recaps, the summary goes in as one text, since
         // the per-entry layout would leave them out.
-        const activeChatSummary = advancedMemoryEnabled
-          ? null
-          : combineWithRollingSummary(forkStorySoFar, activeChatSummarySource.text);
-        const forkSummaryLayout = forkStorySoFar ? null : activeChatSummarySource.layout;
-        const forkRecalledSummaries = forkStorySoFar ? null : activeChatSummarySource.recalledSummaries;
+        const activeChatSummarySource =
+          forkStorySoFar && !advancedMemoryEnabled
+            ? {
+                ...rollingChatSummarySource,
+                text: combineWithRollingSummary(forkStorySoFar, rollingChatSummarySource.text),
+                layout: null,
+                recalledSummaries: null,
+              }
+            : rollingChatSummarySource;
+        const activeChatSummary = activeChatSummarySource.text;
         // The summaries this reply got and why, for Active Context (#11136). Advanced Memory keeps the enabled ones
         // as its own constant summaries, so nothing is recorded under it.
         const chatSummaryScanSnapshot =
@@ -4479,8 +4484,8 @@ export function createGenerationRunner(
             lorebookScanMessages: toLorebookScanMessages(),
             chatSummary: activeChatSummary,
             chatSummaryReaders,
-            chatSummaryLayout: forkSummaryLayout,
-            recalledSummaries: forkRecalledSummaries,
+            chatSummaryLayout: activeChatSummarySource.layout,
+            recalledSummaries: activeChatSummarySource.recalledSummaries,
             ...(advancedMemoryEnabled ? { advancedMemory: {}, deferAdvancedMemory: true } : {}),
             enableAgents: chatEnableAgents,
             activeAgentIds: chatActiveAgentIds,
@@ -5710,7 +5715,7 @@ export function createGenerationRunner(
             promptMacroContext,
             deferCharacterMacros ? { deferCharacterMacros: "all" } : undefined,
             chatSummaryReaders,
-            forkSummaryLayout,
+            activeChatSummarySource.layout,
           );
         }
 
@@ -8030,7 +8035,8 @@ export function createGenerationRunner(
           wrapFormat,
           characterFieldsOff,
           personaFieldSettings,
-          presentRange: activeChatSummarySource.layout?.presentRange,
+          // Fork: from the rolling summary, since chapter recaps drop the layout.
+          presentRange: rollingChatSummarySource.layout?.presentRange,
           placeSection: (agentType, content) => {
             const tokens = runtimeAgentSectionTokens.get(agentType);
             return !!tokens && replaceRuntimeAgentSection(finalMessages, tokens, content);
