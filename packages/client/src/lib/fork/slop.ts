@@ -318,6 +318,13 @@ export function sentenceAround(text: string, start: number, end: number): { star
   return { start: from, end: to };
 }
 
+/** The last character of a sentence before its closing punctuation, quotes and asterisks. */
+function lastWordEnd(text: string, last: number): number {
+  let at = last;
+  while (at > 0 && /[.!?…"”'’*_]/.test(text[at]!)) at -= 1;
+  return at;
+}
+
 /** The reply with one passage swapped out. */
 export function replacePassage(stored: string, start: number, end: number, replacement: string): string {
   return `${stored.slice(0, start)}${replacement}${stored.slice(end)}`;
@@ -575,6 +582,142 @@ export function replacePassages(
   return [...swaps]
     .sort((left, right) => right.start - left.start)
     .reduce((text, swap) => replacePassage(text, swap.start, swap.end, swap.replacement), stored);
+}
+
+const wordsOf = (text: string) =>
+  text
+    .replace(/’/g, "'")
+    .toLocaleLowerCase()
+    .match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) ?? [];
+
+/** Shorter sentences than this share their few words with too much to call a restatement. */
+const MIN_RESTATED_WORDS = 6;
+
+/**
+ * How much of a sentence a text tells over again, comparing words in order. "whole" is nearly all of
+ * it with nothing but a stray word or two missing, so the sentence can go without losing anything.
+ * "partly" is a copy that leaves something out. A few shared little words are "none".
+ */
+function restated(text: string, sentence: string): "whole" | "partly" | "none" {
+  const words = wordsOf(sentence);
+  const other = wordsOf(text);
+  if (words.length < MIN_RESTATED_WORDS) return "none";
+  // shared[i][j]: the most words the rest of the sentence and the rest of the text have in order.
+  const shared = Array.from({ length: words.length + 1 }, () => new Array<number>(other.length + 1).fill(0));
+  const runs = new Array<number>(other.length + 1).fill(0);
+  let longestRun = 0;
+  for (let i = words.length - 1; i >= 0; i -= 1) {
+    for (let j = 0; j < other.length; j += 1) {
+      // Left to right, runs[j + 1] is still the row below's.
+      runs[j] = words[i] === other[j] ? runs[j + 1]! + 1 : 0;
+      longestRun = Math.max(longestRun, runs[j]!);
+    }
+    for (let j = other.length - 1; j >= 0; j -= 1) {
+      shared[i]![j] =
+        words[i] === other[j] ? shared[i + 1]![j + 1]! + 1 : Math.max(shared[i + 1]![j]!, shared[i]![j + 1]!);
+    }
+  }
+  let missing = 0;
+  let longestGap = 0;
+  for (let i = 0, j = 0; i < words.length;) {
+    if (j < other.length && words[i] === other[j]) {
+      missing = 0;
+      i += 1;
+      j += 1;
+    } else if (j < other.length && shared[i]![j + 1]! >= shared[i + 1]![j]!) {
+      j += 1;
+    } else {
+      missing += 1;
+      longestGap = Math.max(longestGap, missing);
+      i += 1;
+    }
+  }
+  const share = shared[0]![0]! / words.length;
+  if (longestRun >= 4 && share >= 0.8 && longestGap <= 2) return "whole";
+  return longestRun >= 8 || (longestRun >= 4 && share >= 0.6) ? "partly" : "none";
+}
+
+/**
+ * Rewrites that took in the sentence next door. Asked to fix "He didn't let go.", a model often
+ * folds in the line after it ("He just kept one palm on her hip…"), and splicing that in leaves the
+ * neighbor there a second time. A swap that restates a whole neighbor grows over it, on the same
+ * line and never across a tag, so the reply says it once; a neighbor that was flagged too is folded
+ * into the same change. A swap that restates a neighbor it can't take the place of (only part of it,
+ * one past a line break or a tag, one already rewritten) comes back under `repeats`, not to be used.
+ * Swaps come in order and don't overlap.
+ */
+export function settleRestatedNeighbors<
+  Swap extends { start: number; end: number; replacement: string; phrases: string[]; issues: SlopIssue[] },
+>(original: string, swaps: readonly Swap[]): { swaps: Swap[]; repeats: Swap[] } {
+  const story = storyOnly(original);
+  const pending = swaps.map((swap) => ({ ...swap }));
+  const settled: Swap[] = [];
+  const repeats: Swap[] = [];
+
+  /** The sentence next to a range, and whether a swap may grow over it. */
+  const neighborOf = (range: { start: number; end: number }, side: -1 | 1) => {
+    let at = side === 1 ? range.end : range.start - 1;
+    while (at >= 0 && at < story.length && isBlank(story[at]!)) at += side;
+    if (at < 0 || at >= story.length) return null;
+    const inside = side === 1 ? at : lastWordEnd(story, at);
+    const sentence = sentenceAround(story, inside, inside + 1);
+    let start = side === 1 ? at : sentence.start;
+    let end = side === 1 ? sentence.end : at + 1;
+    const between = original.slice(Math.min(start, range.start), Math.max(end, range.end));
+    // A quote or asterisk that closes (or opens) more than this sentence stays in the reply.
+    const paired = () => {
+      const text = original.slice(start, end);
+      return markupBalanced(text) && (text.match(/["“”]/g) ?? []).length % 2 === 0;
+    };
+    while (end > start && !paired() && /["“”*_~`]/.test(original[side === 1 ? end - 1 : start]!)) {
+      if (side === 1) end -= 1;
+      else start += 1;
+    }
+    return { start, end, joinable: paired() && !between.includes("\n") && tagsIn(between).length === 0 };
+  };
+
+  while (pending.length > 0) {
+    const first = pending.shift()!;
+    const swap = { ...first };
+    const written = original.slice(first.start, first.end);
+    const folded: Swap[] = [];
+    let repeated = false;
+    for (const side of [1, -1] as const) {
+      for (let next = neighborOf(swap, side); next && !repeated; next = neighborOf(swap, side)) {
+        const text = story.slice(next.start, next.end);
+        const copied = restated(swap.replacement, text);
+        // A sentence the original passage already repeated was the writer's doing, not the fix's.
+        if (copied === "none" || restated(written, text) !== "none") break;
+        const from = Math.min(swap.start, next.start);
+        const to = Math.max(swap.end, next.end);
+        const inTheWay = pending.filter((other) => !folded.includes(other) && other.start < to && other.end > from);
+        if (
+          copied === "partly" ||
+          !next.joinable ||
+          settled.some((other) => other.start < to && other.end > from) ||
+          inTheWay.some((other) => other.start < from || other.end > to)
+        ) {
+          repeated = true;
+          break;
+        }
+        folded.push(...inTheWay);
+        swap.start = from;
+        swap.end = to;
+      }
+    }
+    // Not used after all: whatever it was about to fold in keeps its own rewrite.
+    if (repeated) {
+      repeats.push(first);
+      continue;
+    }
+    for (const other of folded) {
+      pending.splice(pending.indexOf(other), 1);
+      swap.phrases = [...swap.phrases, ...other.phrases];
+      swap.issues = [...swap.issues, ...other.issues];
+    }
+    settled.push(swap);
+  }
+  return { swaps: settled, repeats };
 }
 
 /** The saved list with new phrases added at the end, skipping any it already has. */

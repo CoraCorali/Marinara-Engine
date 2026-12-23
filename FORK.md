@@ -1352,6 +1352,21 @@ was left lived across replies, where no one-reply check can see it ("his primary
   copied. A swiped-away reply drops out because its id is gone. After TeleWire TRP-AO's violation loop
   and Sola V5.1's carried audit issues.
 
+### A fix no longer tells the next sentence twice (2026-12-23)
+
+From the first reply in Jules's Nolan chat: "He kept one palm hooked..." was followed by "He just kept one
+palm hooked...", nearly word for word. The fixer had been given only the sentence before it, one with nothing
+of its own to say, and the model pulled the next sentence into the rewrite while the original stayed.
+
+- After a pass, each rewrite is compared with the sentence on either side of it
+  (`settleRestatedNeighbors`). When it tells that whole sentence over again, near enough word for word,
+  it replaces that sentence too. If the neighbor was flagged as well, the two show as one change in Review.
+- A rewrite that copies a neighbor it can't replace is not used, and shows under **Not fixed**: it has only
+  part of that sentence, the sentence is past a line break or a dialogue tag, or it was already rewritten.
+  So nothing is told twice, and no part of a sentence is lost.
+- Sentences under six words are left alone, and a retelling in different words is not caught.
+- Every fix, automatic or by hand, is now told not to repeat or fold in the sentences around it.
+
 ## Upstream files touched
 
 Fork-only code lives in `packages/client/src/lib/fork/`, `Fork*` components, `packages/shared/src/features/fork-bond-shapes.ts`, `packages/server/src/services/import/fork/`

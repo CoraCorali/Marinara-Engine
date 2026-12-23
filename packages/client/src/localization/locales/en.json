@@ -13355,6 +13355,7 @@
   "ui.chat.forkfix.reviewNotFixed": "Not fixed",
   "ui.chat.forkfix.reviewReasonNoAnswer": "the fix model gave no usable answer for it",
   "ui.chat.forkfix.reviewReasonNotes": "the fix would have broken the notes row's layout, so it wasn't used",
+  "ui.chat.forkfix.reviewReasonRepeats": "the fix repeated the sentence next to it, so it wasn't used",
   "ui.chat.forkfix.reviewReasonTag": "the fix changed a dialogue tag, so it wasn't used",
   "ui.chat.forkfix.reviewStillHas": "Still has: {{phrases}}",
   "ui.chat.forkfix.reviewTitle": "Automatic fixes",

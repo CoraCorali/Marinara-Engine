@@ -27,6 +27,7 @@ import {
   replacePassages,
   sameTags,
   sentenceAround,
+  settleRestatedNeighbors,
   withoutTags,
 } from "../../lib/fork/slop";
 import { SLOP_CHECKS, findShapeMatches, type SlopCheck, type SlopIssue } from "../../lib/fork/slop-shapes";
@@ -97,7 +98,7 @@ interface AutoFixReview {
     end: number;
     phrases: string[];
     issues: SlopIssue[];
-    reason: "tag" | "noAnswer" | "notes";
+    reason: "tag" | "noAnswer" | "notes" | "repeats";
   }>;
 }
 
@@ -417,7 +418,7 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
           debugMode,
         });
         const answers = new Map(data.replacements.map((swap) => [swap.start, swap.replacement]));
-        const swaps: AutoFixReview["swaps"] = [];
+        const rewrites: Array<(typeof passages)[number] & { replacement: string }> = [];
         const missed: AutoFixReview["missed"] = [];
         const thoughts = notesThoughts(original);
         for (const passage of passages) {
@@ -433,13 +434,18 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
           ) {
             missed.push({ ...passage, reason: "notes" });
           } else {
-            swaps.push({
-              ...passage,
-              replacement,
-              stillHas: issuesLeft(original, { ...passage, replacement }, phrases, passage.issues),
-            });
+            rewrites.push({ ...passage, replacement });
           }
         }
+        // A rewrite that took in the sentence next to it replaces that one too, so it isn't told twice.
+        // One that can't take its place isn't used.
+        const settled = settleRestatedNeighbors(original, rewrites);
+        const swaps: AutoFixReview["swaps"] = settled.swaps.map((swap) => ({
+          ...swap,
+          stillHas: issuesLeft(original, swap, phrases, swap.issues),
+        }));
+        missed.push(...settled.repeats.map((passage) => ({ ...passage, reason: "repeats" as const })));
+        missed.sort((left, right) => left.start - right.start);
         const now = replyById(reply.id);
         if (!now || now.content !== original) {
           toast.dismiss(toastId);
@@ -973,7 +979,9 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
                           ? "ui.chat.forkfix.reviewReasonTag"
                           : miss.reason === "notes"
                             ? "ui.chat.forkfix.reviewReasonNotes"
-                            : "ui.chat.forkfix.reviewReasonNoAnswer",
+                            : miss.reason === "repeats"
+                              ? "ui.chat.forkfix.reviewReasonRepeats"
+                              : "ui.chat.forkfix.reviewReasonNoAnswer",
                       )}
                     </span>
                     <p className="whitespace-pre-wrap rounded-2xl border border-[rgba(255,150,30,0.6)] bg-[rgba(255,160,40,0.1)] px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-foreground">

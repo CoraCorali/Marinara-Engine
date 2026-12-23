@@ -602,3 +602,83 @@ assert.ok(!fixNote.includes("a beat") && !fixNote.includes("his voice low"), "ru
 assert.equal(recentFixesNote(fixLog, ["r3"]), "", "a reply that is gone from the chat drops out");
 assert.equal(recentFixesNote("broken", ["r1"]), "");
 console.log("fork fix part, each detail once and the fix log: ok");
+
+// ── A rewrite that takes in the sentence next door replaces it, instead of telling it twice ──
+const { settleRestatedNeighbors } = await import("../../../packages/client/src/lib/fork/slop.js");
+const swapFor = (reply: string, sentence: string, replacement: string) => {
+  const start = reply.indexOf(sentence);
+  assert.ok(start >= 0, `"${sentence}" is in the reply`);
+  return { start, end: start + sentence.length, replacement, phrases: [], issues: [] };
+};
+const spliced = (reply: string, ...swaps: Array<ReturnType<typeof swapFor>>) =>
+  replacePassages(reply, settleRestatedNeighbors(reply, swaps).swaps);
+const blanked = (value: string) => value.replaceAll(" ", "\u2800");
+// Jules's Nolan chat (2026-12-23), Braille blanks and all.
+const heaterLine =
+  "He just kept one palm hooked under the curve of her ass, thumb rubbing slow circles into the crease where her thigh met her hip, and used his other hand to bang the side panel of the wall unit.";
+const heaterFix = heaterLine.replace("He just kept", "He kept");
+const heater = blanked(`He didn't let go of her. ${heaterLine} The coils clanked twice.`);
+assert.equal(
+  spliced(heater, swapFor(heater, blanked("He didn't let go of her."), heaterFix)),
+  `${heaterFix}${blanked(" The coils clanked twice.")}`,
+  "the next sentence, already in the rewrite, is not left there a second time",
+);
+// The sentence before, too.
+const before = "She set the bowl down on the table by the lamp. It wasn't loud. He looked up.";
+assert.equal(
+  spliced(before, swapFor(before, "It wasn't loud.", "She set the bowl down on the table by the lamp with a click.")),
+  "She set the bowl down on the table by the lamp with a click. He looked up.",
+);
+// An ordinary rewrite touches nothing but its own sentence, even when little words are shared.
+const plain = "He didn't let go of her. He looked at the pot on the stove and then at her.";
+assert.equal(
+  spliced(plain, swapFor(plain, "He didn't let go of her.", "He held on to her hip and leaned in.")),
+  "He held on to her hip and leaned in. He looked at the pot on the stove and then at her.",
+);
+// A copy it can't take the place of isn't used: the sentence stays as written, and nothing is told
+// twice or lost. Past a line break, past a tag, only part of the neighbor, or one already rewritten.
+const bowl = "He put the bowl down on the counter by the sink.";
+const unused: Array<[string, Array<[string, string]>, string?]> = [
+  [`He didn't move.\n\n${bowl}`, [["He didn't move.", bowl]]],
+  [`<span style="color:#fff">"Not now."</span> ${bowl}`, [['"Not now."', `"${bowl}"`]]],
+  [
+    "He didn't let go. He kept one palm on her hip and used the other to reach for the spoon, then tasted the stew.",
+    [["He didn't let go.", "He kept one palm on her hip and used the other to reach for the spoon."]],
+  ],
+  [
+    "It wasn't anger. He dragged the chair out from under the table with his boot, sat down hard, pulled off his gloves one finger at a time, and looked at the clock until she turned around.",
+    [["It wasn't anger.", "He dragged the chair out from under the table with his boot, jaw set."]],
+  ],
+  [
+    "He put the bowl down on the counter by the slick sink. It wasn't loud.",
+    [
+      [
+        "He put the bowl down on the counter by the slick sink.",
+        "He put the bowl down on the counter by the wet sink.",
+      ],
+      ["It wasn't loud.", "He put the bowl down on the counter by the sink with a click."],
+    ],
+    "He put the bowl down on the counter by the wet sink. It wasn't loud.",
+  ],
+];
+for (const [reply, changes, expected] of unused) {
+  const swaps = changes.map(([sentence, replacement]) => swapFor(reply, sentence, replacement));
+  const settled = settleRestatedNeighbors(reply, swaps);
+  assert.equal(replacePassages(reply, settled.swaps), expected ?? reply);
+  assert.equal(settled.repeats.length, 1, "and Review can say which one");
+}
+// Inside one line of speech the closing quote stays.
+const speech = 'She turned. "It\'s not that. I was standing at the gate for forty minutes." He sat.';
+assert.equal(
+  spliced(speech, swapFor(speech, "It's not that.", "I was standing at the damn gate for forty minutes.")),
+  'She turned. "I was standing at the damn gate for forty minutes." He sat.',
+);
+// When the neighbor was fixed as well, the two become one change.
+const { swaps: both } = settleRestatedNeighbors(heater, [
+  swapFor(heater, blanked("He didn't let go of her."), heaterFix),
+  swapFor(heater, blanked(heaterLine), heaterFix),
+]);
+assert.equal(both.length, 1);
+assert.equal(replacePassages(heater, both), `${heaterFix}${blanked(" The coils clanked twice.")}`);
+assert.ok(notesSystem!.content.includes("never repeat or fold in what they say"), "and the model is told not to");
+console.log("fork fix part, a rewrite that takes in its neighbor: ok");
