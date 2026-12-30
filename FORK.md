@@ -1384,6 +1384,11 @@ What still read as slop was habits no check covered, and lines the fixer wrote i
   left alone, so a character who talks in comparisons still does.
 - The fix model is told a rewrite is plainer than what it replaces: no new comparison, no hedging, no line that
   hints something means more than it says.
+- **No line told twice (2026-12-30).** In a Charles chat half of what David said was in the reply twice, and the
+  line had lost its opening quote mark. A sentence under six words was never counted as a copy, so "Stay
+  comfortable on your bench." hid the copied sentence after it. An exact copy now counts at any length, a rewrite
+  that repeats a sentence from anywhere else in the reply isn't used, and one sentence out of a longer line of
+  speech keeps the one quote mark it holds.
 - A failed fix call is tried once more, and a reply whose check was cut off mid-read is no longer marked as
   done. Four Tucker replies had listed words and no fixes at all; these are two ways the code could do that.
 

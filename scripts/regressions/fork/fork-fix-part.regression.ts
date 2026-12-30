@@ -135,6 +135,16 @@ assert.equal(
 );
 assert.equal(readFixPartReply('"Stay here."', '"Go away."'), '"Stay here."', "speech keeps its quotes");
 assert.equal(readFixPartReply("   ", original), "", "an empty answer stays empty");
+// One sentence out of a longer line of speech keeps the one quote mark it holds.
+for (const answer of ['"Stay put."', '"Stay put.', "Stay put.", 'Stay put."']) {
+  assert.equal(readFixPartReply(answer, '"Go home.'), '"Stay put.', `${answer} after an opening mark`);
+  assert.equal(readFixPartReply(answer, 'Go home."'), 'Stay put."', `${answer} before a closing mark`);
+}
+assert.equal(
+  readFixPartReply('"Go," he said. "Now.', '"Go home.'),
+  '"Go," he said. "Now.',
+  "more speech is left alone",
+);
 
 // ── Bug pass ──
 assert.equal(
@@ -673,6 +683,35 @@ assert.equal(
   spliced(speech, swapFor(speech, "It's not that.", "I was standing at the damn gate for forty minutes.")),
   'She turned. "I was standing at the damn gate for forty minutes." He sat.',
 );
+// Jules's Charles chat (2026-12-30): a five-word sentence hid the copy after it, and the line lost its
+// opening quote mark, so half of what David said was there twice.
+const davidParts = [
+  '"Magnolia Commons.',
+  "I have Phil Garner's cell number up on my screen, and Tyler is pulling the rec center desk line now.",
+  "Stay comfortable on your bench.",
+  "Nobody will touch the Targa, and I will call you back in two minutes once the manager comes out to apologize.",
+];
+const david = blanked(`<span style="color:#6D9DC5">${davidParts.join(" ")}"</span> The line went quiet.`);
+const davidFix = `${davidParts.join(" ").replace("up on my screen, and", "up on my screen now, and").replace("line now.", "line.")}"`;
+for (const flagged of [davidParts[0]!, davidParts.slice(0, 2).join(" ")]) {
+  const answer = readFixPartReply(davidFix, flagged);
+  assert.equal(
+    spliced(david, swapFor(david, blanked(flagged), answer)),
+    `${blanked('<span style="color:#6D9DC5">')}${davidFix}${blanked("</span> The line went quiet.")}`,
+  );
+}
+// A short sentence that only shares a few words is not a copy.
+const short = "He didn't let go. She sat down. The dog barked.";
+assert.equal(
+  spliced(short, swapFor(short, "He didn't let go.", "He held on until she sat down again.")),
+  "He held on until she sat down again. She sat down. The dog barked.",
+);
+// A sentence copied from past a neighbor the fix reworded: not used, and Review can say so.
+const skipped = "It wasn't far. Stay on your bench. Nobody will touch the car while I'm on the phone.";
+const { swaps: none, repeats: far } = settleRestatedNeighbors(skipped, [
+  swapFor(skipped, "It wasn't far.", "It was close. Sit tight. Nobody will touch the car while I'm on the phone."),
+]);
+assert.deepEqual([none.length, far.length], [0, 1]);
 // When the neighbor was fixed as well, the two become one change.
 const { swaps: both } = settleRestatedNeighbors(heater, [
   swapFor(heater, blanked("He didn't let go of her."), heaterFix),

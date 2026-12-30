@@ -637,8 +637,15 @@ const wordsOf = (text: string) =>
     .toLocaleLowerCase()
     .match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) ?? [];
 
-/** Shorter sentences than this share their few words with too much to call a restatement. */
+/** Shorter sentences than this share their few words with too much, so only an exact copy counts. */
 const MIN_RESTATED_WORDS = 6;
+
+/** The sentences of a text, each as its bare words, for spotting an exact copy. */
+const sentenceKeys = (text: string) =>
+  plainBlanks(text)
+    .split(/(?<=[.!?…]["”*]*)\s+|\n+/)
+    .map((sentence) => wordsOf(sentence).join(" "))
+    .filter(Boolean);
 
 /**
  * How much of a sentence a text tells over again, comparing words in order. "whole" is nearly all of
@@ -648,7 +655,9 @@ const MIN_RESTATED_WORDS = 6;
 function restated(text: string, sentence: string): "whole" | "partly" | "none" {
   const words = wordsOf(sentence);
   const other = wordsOf(text);
-  if (words.length < MIN_RESTATED_WORDS) return "none";
+  if (words.length < MIN_RESTATED_WORDS) {
+    return words.length > 0 && sentenceKeys(text).includes(words.join(" ")) ? "whole" : "none";
+  }
   // shared[i][j]: the most words the rest of the sentence and the rest of the text have in order.
   const shared = Array.from({ length: words.length + 1 }, () => new Array<number>(other.length + 1).fill(0));
   const runs = new Array<number>(other.length + 1).fill(0);
@@ -752,6 +761,13 @@ export function settleRestatedNeighbors<
         swap.end = to;
       }
     }
+    // The last check: a sentence it copied from further off (past a neighbor it reworded, say) would
+    // be told twice as well.
+    const around = new Set([...sentenceKeys(story.slice(0, swap.start)), ...sentenceKeys(story.slice(swap.end))]);
+    const already = new Set(sentenceKeys(written));
+    repeated ||= sentenceKeys(swap.replacement).some(
+      (key) => key.split(" ").length >= 4 && around.has(key) && !already.has(key),
+    );
     // Not used after all: whatever it was about to fold in keeps its own rewrite.
     if (repeated) {
       repeats.push(first);

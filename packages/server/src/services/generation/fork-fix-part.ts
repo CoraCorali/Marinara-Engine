@@ -389,15 +389,22 @@ export function readAutoFixReply(raw: string, originals: readonly string[]): Arr
 /**
  * The replacement from what the model said. Models like to wrap an answer in a code fence, in
  * quotation marks it was not asked for, or to echo the markers; none of that belongs in a story.
- * Quotation marks stay when the original passage itself opened and closed with them.
+ * Quotation marks stay when the original passage itself opened and closed with them. A passage that
+ * is one sentence out of a longer line of speech holds only the mark at its own end, so the answer
+ * gets exactly that one: with both taken off, or both left on, the line's speech breaks.
  */
 export function readFixPartReply(raw: string, original: string): string {
   let text = (raw ?? "").trim();
   const fenced = text.match(/^```[^\n]*\n([\s\S]*?)\n?```$/);
   if (fenced) text = fenced[1]!.trim();
   text = text.split(FIX_PART_OPEN).join("").split(FIX_PART_CLOSE).join("").trim();
-  const originalQuoted = /^["“].*["”]$/s.test(original.trim());
-  if (!originalQuoted && /^["“][\s\S]*["”]$/.test(text) && !/["“”]/.test(text.slice(1, -1))) {
+  const core = original.trim();
+  const originalQuoted = /^["“].*["”]$/s.test(core);
+  const bare = text.replace(/^["“]/, "").replace(/["”]$/, "").trim();
+  const oneMark = (core.match(/["“”]/g) ?? []).length === 1;
+  if (oneMark && /^["“]|["”]$/.test(core)) {
+    if (bare && !/["“”]/.test(bare)) text = /^["“]/.test(core) ? `${core[0]}${bare}` : `${bare}${core.at(-1)}`;
+  } else if (!originalQuoted && /^["“][\s\S]*["”]$/.test(text) && !/["“”]/.test(text.slice(1, -1))) {
     text = text.slice(1, -1).trim();
   }
   // Keep the passage's own edge whitespace, so it slots back in without gluing words together.
