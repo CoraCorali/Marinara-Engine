@@ -1389,6 +1389,9 @@ What still read as slop was habits no check covered, and lines the fixer wrote i
   comfortable on your bench." hid the copied sentence after it. An exact copy now counts at any length, a rewrite
   that repeats a sentence from anywhere else in the reply isn't used, and one sentence out of a longer line of
   speech keeps the one quote mark it holds.
+- The same day, Tina's line: a copy that came from the speech before "Tina said" got past that check, because a quote
+  mark stood in between and the commas had become full stops. Both are now seen, the rewrite isn't used, and a
+  sentence from the middle of a spoken line can't pick up a quote mark.
 - A failed fix call is tried once more, and a reply whose check was cut off mid-read is no longer marked as
   done. Four Tucker replies had listed words and no fixes at all; these are two ways the code could do that.
 

@@ -700,6 +700,27 @@ for (const flagged of [davidParts[0]!, davidParts.slice(0, 2).join(" ")]) {
     `${blanked('<span style="color:#6D9DC5">')}${davidFix}${blanked("</span> The line went quiet.")}`,
   );
 }
+// The same chat, one reply later: a sentence from the middle of Tina's line was fixed, and the answer
+// began with what she had said before "Tina said", quote mark and all.
+const tinaParts = [
+  "That was completely my fault for sending Gary out before Mr Garner called.",
+  "If any of the residents said something, a formal notice, a real one, goes on their account before lunch.",
+];
+const tina = blanked(
+  `<span>"And please don't say you won't come back, Miss Nyeli, I am so sorry if anyone made you feel like you weren't supposed to be here,"</span> Tina said, her eyes on the shades. <span>"${tinaParts.join(" ")} The board isn't in on Thursdays."</span>`,
+);
+const tinaCopy =
+  "\"And please don't say you won't come back, Miss Nyeli. I am so sorry if anyone made you feel like you weren't supposed to be here. ";
+const tinaLast =
+  "If any of the residents said something, you give me their names and I will put a notice on their account.";
+for (const answer of [`${tinaCopy}${tinaParts[0]} ${tinaLast}`, `${tinaCopy}${tinaLast}`]) {
+  const swap = swapFor(tina, blanked(tinaParts[1]!), readFixPartReply(answer, tinaParts[1]!));
+  assert.ok(!/["“]/.test(swap.replacement), "no quote mark in the middle of a line");
+  const settledTina = settleRestatedNeighbors(tina, [swap]);
+  assert.deepEqual([settledTina.swaps.length, settledTina.repeats.length], [0, 1]);
+}
+// Without the copy, the same fix is used.
+assert.ok(spliced(tina, swapFor(tina, blanked(tinaParts[1]!), tinaLast)).includes(tinaLast));
 // A short sentence that only shares a few words is not a copy.
 const short = "He didn't let go. She sat down. The dog barked.";
 assert.equal(

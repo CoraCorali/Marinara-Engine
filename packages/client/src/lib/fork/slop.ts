@@ -714,7 +714,13 @@ export function settleRestatedNeighbors<
   const neighborOf = (range: { start: number; end: number }, side: -1 | 1) => {
     let at = side === 1 ? range.end : range.start - 1;
     while (at >= 0 && at < story.length && isBlank(story[at]!)) at += side;
+    // Past the quote mark that opens or closes a line of speech, the sentence on the other side of it
+    // still counts as next door; it just can't be grown over.
+    const edge = at;
+    while (at >= 0 && at < story.length && (isBlank(story[at]!) || (side === -1 && /["“]/.test(story[at]!))))
+      at += side;
     if (at < 0 || at >= story.length) return null;
+    const pastQuote = at !== edge;
     const inside = side === 1 ? at : lastWordEnd(story, at);
     const sentence = sentenceAround(story, inside, inside + 1);
     let start = side === 1 ? at : sentence.start;
@@ -729,7 +735,7 @@ export function settleRestatedNeighbors<
       if (side === 1) end -= 1;
       else start += 1;
     }
-    return { start, end, joinable: paired() && !between.includes("\n") && tagsIn(between).length === 0 };
+    return { start, end, joinable: !pastQuote && paired() && !between.includes("\n") && tagsIn(between).length === 0 };
   };
 
   while (pending.length > 0) {
@@ -763,11 +769,15 @@ export function settleRestatedNeighbors<
     }
     // The last check: a sentence it copied from further off (past a neighbor it reworded, say) would
     // be told twice as well.
+    const outside = [story.slice(0, swap.start), story.slice(swap.end)].map((text) => ` ${wordsOf(text).join(" ")} `);
     const around = new Set([...sentenceKeys(story.slice(0, swap.start)), ...sentenceKeys(story.slice(swap.end))]);
     const already = new Set(sentenceKeys(written));
-    repeated ||= sentenceKeys(swap.replacement).some(
-      (key) => key.split(" ").length >= 4 && around.has(key) && !already.has(key),
-    );
+    repeated ||= sentenceKeys(swap.replacement).some((key) => {
+      if (already.has(key)) return false;
+      const length = key.split(" ").length;
+      // Also when it was only part of a longer sentence there ("…, Miss Nyeli, I am so sorry…").
+      return (length >= 4 && around.has(key)) || (length >= 6 && outside.some((text) => text.includes(` ${key} `)));
+    });
     // Not used after all: whatever it was about to fold in keeps its own rewrite.
     if (repeated) {
       repeats.push(first);

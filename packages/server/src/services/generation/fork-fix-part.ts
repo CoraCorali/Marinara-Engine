@@ -391,7 +391,8 @@ export function readAutoFixReply(raw: string, originals: readonly string[]): Arr
  * quotation marks it was not asked for, or to echo the markers; none of that belongs in a story.
  * Quotation marks stay when the original passage itself opened and closed with them. A passage that
  * is one sentence out of a longer line of speech holds only the mark at its own end, so the answer
- * gets exactly that one: with both taken off, or both left on, the line's speech breaks.
+ * gets exactly that one: with both taken off, or both left on, the line's speech breaks. A passage
+ * with no mark at all, from the middle of a line, never gets one.
  */
 export function readFixPartReply(raw: string, original: string): string {
   let text = (raw ?? "").trim();
@@ -401,9 +402,12 @@ export function readFixPartReply(raw: string, original: string): string {
   const core = original.trim();
   const originalQuoted = /^["“].*["”]$/s.test(core);
   const bare = text.replace(/^["“]/, "").replace(/["”]$/, "").trim();
-  const oneMark = (core.match(/["“”]/g) ?? []).length === 1;
+  const marks = (core.match(/["“”]/g) ?? []).length;
+  const oneMark = marks === 1;
   if (oneMark && /^["“]|["”]$/.test(core)) {
     if (bare && !/["“”]/.test(bare)) text = /^["“]/.test(core) ? `${core[0]}${bare}` : `${bare}${core.at(-1)}`;
+  } else if (marks === 0 && bare && !/["“”]/.test(bare)) {
+    text = bare;
   } else if (!originalQuoted && /^["“][\s\S]*["”]$/.test(text) && !/["“”]/.test(text.slice(1, -1))) {
     text = text.slice(1, -1).trim();
   }
