@@ -1,5 +1,6 @@
 // Fork feature: the slop highlighter and Fix this part (see FORK.md).
 import {
+  dialogueMask,
   findEchoMatches,
   findPileupHits,
   findPileupMatches,
@@ -306,16 +307,37 @@ function balanceMarkup(stored: string, start: number, end: number): { start: num
   return { start, end };
 }
 
+/** Titles whose full stop doesn't end a sentence ("before Mr. Garner called"). */
+const TITLE = /(?<![\p{L}\p{N}])(?:Mr|Mrs|Ms|Dr|St|Prof|Sgt|Lt|Capt|Rev|Gov|Sen|Mt|Ft)$/u;
+
+/**
+ * Whether the mark at an index ends its sentence. A title's full stop, one inside a number or an
+ * abbreviation ("3.5", "a.m."), and dots a small letter carries on from ("Well... maybe") don't.
+ */
+function endsSentence(text: string, index: number): boolean {
+  const char = text[index]!;
+  if (char === "\n" || char === "!" || char === "?") return true;
+  if (char !== "." && char !== "…") return false;
+  if (char === "." && TITLE.test(text.slice(Math.max(0, index - 6), index))) return false;
+  let next = index + 1;
+  while (next < text.length && /[.…]/.test(text[next]!)) next += 1;
+  if (next === index + 1 && char === "." && /[\p{L}\p{N}]/u.test(text[next] ?? "")) {
+    return !/\d/.test(text[next]!) && !/\p{Ll}/u.test(text[next]!) && !/(?<![\p{L}])\p{L}$/u.test(text.slice(0, index));
+  }
+  while (next < text.length && isBlank(text[next]!) && text[next] !== "\n") next += 1;
+  return !/\p{Ll}/u.test(text[next] ?? "");
+}
+
 /**
  * The sentence around a stretch of text: what a tapped slop phrase expands to, since a phrase on
  * its own is too small a thing to rewrite well. Stops at sentence punctuation or a line break.
  */
 export function sentenceAround(text: string, start: number, end: number): { start: number; end: number } {
   let from = start;
-  while (from > 0 && !/[.!?…\n]/.test(text[from - 1]!)) from -= 1;
+  while (from > 0 && !endsSentence(text, from - 1)) from -= 1;
   while (from < start && isBlank(text[from]!)) from += 1;
   let to = end;
-  while (to < text.length && !/[.!?…\n]/.test(text[to]!)) to += 1;
+  while (to < text.length && !endsSentence(text, to)) to += 1;
   // Keep the closing punctuation and any quote or asterisk that closes the sentence with it.
   while (to < text.length && /[.!?…"”'’*_]/.test(text[to]!)) to += 1;
   return { start: from, end: to };
@@ -337,10 +359,11 @@ export function replacePassage(stored: string, start: number, end: number, repla
  * Blocks a reply carries that are not the story: Undertow's header, notes and ledger, an author's
  * note, and thinking. Slop in them is never fixed automatically: the notes and ledger are trimmed
  * from older replies anyway, and a rewrite there could break the regex pack that draws them. The one
- * exception is the thought on a notes row, which keeps its shape (see notesThoughts).
+ * exception is the thought on a notes row, which keeps its shape (see notesThoughts). A block with
+ * no closing tag (a reply cut off in its ledger) runs to the end.
  */
 const NOT_STORY_BLOCK =
-  /<(scene_header|margin_notes|story_ledger|authors_note|author_note|thought|think|thinking)\b[^>]{0,2000}>[\s\S]*?<\/\1>/gi;
+  /<(scene_header|margin_notes|story_ledger|authors_note|author_note|thought|think|thinking)\b[^>]{0,2000}>[\s\S]*?(?:<\/\1>|$)/gi;
 const HTML_TAG = /<\/?[A-Za-z][^<>]{0,2000}>/g;
 
 /** The reply with everything that is not story text blanked to spaces, so offsets still line up. */
@@ -621,6 +644,43 @@ export function sameTags(original: string, rewrite: string): boolean {
   return before.length === after.length && before.every((tag, index) => tag === after[index]);
 }
 
+/**
+ * Whether a rewrite leaves quotation marks and asterisks the way they pair up in the reply. One lost
+ * or added turns the rest of the line into speech or italics. Inside a line of speech the count has
+ * to match; in narration a rewrite may add or drop a whole pair.
+ */
+export function keepsMarks(original: string, swap: { start: number; end: number; replacement: string }): boolean {
+  const before = original.slice(swap.start, swap.end);
+  const count = (text: string, mark: RegExp) => (text.match(mark) ?? []).length;
+  if (count(before, /\*/g) % 2 !== count(swap.replacement, /\*/g) % 2) return false;
+  const had = count(before, /["“”]/g);
+  const has = count(swap.replacement, /["“”]/g);
+  if (had === has) return true;
+  const story = fixableOnly(original);
+  const spoken = dialogueMask(story)[swap.start] === 1 && !/^["“*]/.test(before);
+  return had % 2 === 0 && has % 2 === 0 && !spoken;
+}
+
+/** Why a rewrite can't be used: the reasons Review shows. */
+export type RewriteProblem = "noAnswer" | "tag" | "notes" | "marks" | "newSlop" | "repeats";
+
+/** What keeps one rewrite out of the reply, checked on its own; null when it can go in. */
+export function rewriteProblem(
+  original: string,
+  swap: { start: number; end: number; replacement: string; phrases: string[]; issues: SlopIssue[] },
+  phrases: readonly string[],
+  checks: readonly SlopCheck[],
+): RewriteProblem | null {
+  const before = original.slice(swap.start, swap.end);
+  if (!swap.replacement.trim()) return "noAnswer";
+  if (!sameTags(before, swap.replacement)) return "tag";
+  if (notesThoughts(original).some((range) => swap.start >= range.start && swap.end <= range.end)) {
+    if (!keepsNotesShape(before, swap.replacement)) return "notes";
+  } else if (!keepsMarks(original, swap)) return "marks";
+  if (issuesAdded(original, swap, phrases, checks).length > 0) return "newSlop";
+  return settleRestatedNeighbors(original, [swap]).repeats.length > 0 ? "repeats" : null;
+}
+
 /** The reply with several passages swapped out at once, last first so the offsets hold. */
 export function replacePassages(
   stored: string,
@@ -643,7 +703,7 @@ const MIN_RESTATED_WORDS = 6;
 /** The sentences of a text, each as its bare words, for spotting an exact copy. */
 const sentenceKeys = (text: string) =>
   plainBlanks(text)
-    .split(/(?<=[.!?…]["”*]*)\s+|\n+/)
+    .split(/(?<=(?<!\b(?:Mr|Mrs|Ms|Dr|St|Prof|Sgt|Lt|Capt|Rev|Gov|Sen|Mt|Ft))[.!?…]["”*]*)\s+|\n+/)
     .map((sentence) => wordsOf(sentence).join(" "))
     .filter(Boolean);
 
@@ -772,9 +832,11 @@ export function settleRestatedNeighbors<
     const outside = [story.slice(0, swap.start), story.slice(swap.end)].map((text) => ` ${wordsOf(text).join(" ")} `);
     const around = new Set([...sentenceKeys(story.slice(0, swap.start)), ...sentenceKeys(story.slice(swap.end))]);
     const already = new Set(sentenceKeys(written));
-    repeated ||= sentenceKeys(swap.replacement).some((key) => {
-      if (already.has(key)) return false;
+    repeated ||= sentenceKeys(swap.replacement).some((key, index, keys) => {
       const length = key.split(" ").length;
+      // The rewrite says one of its own sentences twice.
+      if (length >= 4 && keys.indexOf(key) !== index) return true;
+      if (already.has(key)) return false;
       // Also when it was only part of a longer sentence there ("…, Miss Nyeli, I am so sorry…").
       return (length >= 4 && around.has(key)) || (length >= 6 && outside.some((text) => text.includes(` ${key} `)));
     });

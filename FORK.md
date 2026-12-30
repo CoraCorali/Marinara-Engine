@@ -1392,6 +1392,12 @@ What still read as slop was habits no check covered, and lines the fixer wrote i
 - The same day, Tina's line: a copy that came from the speech before "Tina said" got past that check, because a quote
   mark stood in between and the commas had become full stops. Both are now seen, the rewrite isn't used, and a
   sentence from the middle of a spoken line can't pick up a quote mark.
+- **An audit of the whole pass (2026-12-30).** Ten kinds of bad answer were run through the fixer on Jules's saved
+  replies. Fixed: "Mr.", "a.m.", "3.5" and mid-sentence dots no longer cut a sentence in half; a sentence number
+  ("2: She sat."), a paragraph break or stray italics is cleaned off an answer; a thought keeps its asterisk; a
+  rewrite that would unpair a quote mark or asterisk isn't used, and Review says so; a ledger with no closing tag
+  is never read as story; an already fixed reply isn't fixed a second time. A rewrite refused for any of these, or
+  for retelling a neighbor, now gets a second try that is told what went wrong (`rewriteProblem`).
 - A failed fix call is tried once more, and a reply whose check was cut off mid-read is no longer marked as
   done. Four Tucker replies had listed words and no fixes at all; these are two ways the code could do that.
 

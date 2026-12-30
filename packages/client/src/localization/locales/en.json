@@ -13357,6 +13357,7 @@
   "ui.chat.forkfix.reviewFlagged": "Flagged: {{phrases}}",
   "ui.chat.forkfix.reviewLast": "Review the last automatic fix",
   "ui.chat.forkfix.reviewNotFixed": "Not fixed",
+  "ui.chat.forkfix.reviewReasonMarks": "the fix lost or added a quote mark or asterisk, so it wasn't used",
   "ui.chat.forkfix.reviewReasonNewSlop": "the fix brought in new slop, so it wasn't used",
   "ui.chat.forkfix.reviewReasonNoAnswer": "the fix model gave no usable answer for it",
   "ui.chat.forkfix.reviewReasonNotes": "the fix would have broken the notes row's layout, so it wasn't used",

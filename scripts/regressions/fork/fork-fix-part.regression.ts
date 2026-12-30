@@ -721,6 +721,13 @@ for (const answer of [`${tinaCopy}${tinaParts[0]} ${tinaLast}`, `${tinaCopy}${ti
 }
 // Without the copy, the same fix is used.
 assert.ok(spliced(tina, swapFor(tina, blanked(tinaParts[1]!), tinaLast)).includes(tinaLast));
+// Nor does a rewrite get to say its own sentence twice.
+const own = "She set the keys down by the lamp. He looked up.";
+const ownTwice = "She put the keys down by the lamp. She put the keys down by the lamp.";
+assert.equal(
+  settleRestatedNeighbors(own, [swapFor(own, "She set the keys down by the lamp.", ownTwice)]).repeats.length,
+  1,
+);
 // A short sentence that only shares a few words is not a copy.
 const short = "He didn't let go. She sat down. The dog barked.";
 assert.equal(
@@ -799,3 +806,52 @@ assert.deepEqual(
 );
 for (const kind of ["plainSounds", "rareImages", "oneAdjective", "joinedSentences"]) assert.ok(CHECK_FIXES[kind], kind);
 console.log("fork fix part, pile-ups and new slop in a rewrite: ok");
+
+// ── The audit of 2026-12-30: answers that broke the line they went into ──
+const {
+  keepsMarks,
+  rewriteProblem,
+  sentenceAround: around,
+} = await import("../../../packages/client/src/lib/fork/slop.js");
+const picked = (text: string, word: string) => {
+  const at = text.indexOf(word);
+  const { start, end } = around(text, at, at + word.length);
+  return text.slice(start, end);
+};
+// A title, a number, an abbreviation or trailing dots don't end a sentence.
+const garner = blanked("He sat. That was my fault for sending Gary out before Mr. Garner called. She nodded.");
+for (const word of ["fault", "called"]) {
+  assert.equal(picked(garner, word), blanked("That was my fault for sending Gary out before Mr. Garner called."));
+}
+assert.equal(picked("It cost 3.5 million. He paid.", "million"), "It cost 3.5 million.");
+assert.equal(picked("They met at 9 a.m. on the porch. He paid.", "porch"), "They met at 9 a.m. on the porch.");
+assert.equal(picked("Well... maybe he would. He paid.", "maybe"), "Well... maybe he would.");
+assert.equal(picked("She waited... He paid.", "paid"), "He paid.");
+assert.equal(picked("He knew the truck. She paid.", "paid"), "She paid.");
+assert.equal(picked("He asked for him. Dr. Bell paid.", "paid"), "Dr. Bell paid.");
+// The sentence's number, a paragraph break and stray italics are cleaned off an answer.
+const answerTo = (answer: string, sentence: string) =>
+  readAutoFixReply(`<fix n="1">${answer}</fix>`, [sentence])[0] as string | null;
+assert.equal(answerTo("1: She sat down.", "She sank down."), "She sat down.");
+assert.equal(answerTo("She sat down\n\nand waited.", "She sank down and waited."), "She sat down and waited.");
+assert.equal(answerTo("*She sat down.*", "She sank down."), "She sat down.");
+assert.equal(answerTo("Hold on.", "*Hold the hell on."), "*Hold on.", "a thought's opening asterisk stays");
+assert.equal(answerTo("*Hold on.*", "*Hold the hell on."), "*Hold on.");
+assert.equal(answerTo("He *hated* it.", "He *truly* hated it."), "He *hated* it.");
+// A rewrite that would unpair a quote mark or asterisk is refused, and says why.
+const marked = 'He sat. "Go home. Take the truck. I mean it." *Not now.* She left.';
+const problemWith = (sentence: string, replacement: string) =>
+  rewriteProblem(marked, swapFor(marked, sentence, replacement), [], []);
+assert.equal(problemWith("Take the truck.", 'Take the "truck".'), "marks", "quotes inside speech would close it");
+assert.equal(problemWith("*Not now.*", "*Not yet."), "marks");
+assert.equal(problemWith("Take the truck.", "Take my truck."), null);
+assert.equal(problemWith("She left.", '"Bye," she said.'), null, "narration may gain a whole pair");
+assert.ok(!keepsMarks(marked, swapFor(marked, "She left.", '"Bye.')));
+assert.equal(problemWith("Take the truck.", " "), "noAnswer");
+// A reply cut off inside its ledger: the rows are still not story.
+const cutOff = 'She let out a sigh.\n\n<story_ledger turn="3">\n## Characters\n· Ty | Body: let out a sigh, tired';
+assert.deepEqual(
+  autoFixPassages(cutOff, [], { checks: ["plainSounds"] }).map((passage) => cutOff.slice(passage.start, passage.end)),
+  ["She let out a sigh."],
+);
+console.log("fork fix part, answers that broke the line: ok");

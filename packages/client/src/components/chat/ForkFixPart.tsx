@@ -18,18 +18,17 @@ import {
   findSlopMatches,
   issuesAdded,
   issuesLeft,
-  keepsNotesShape,
   locateEditorFlags,
-  notesThoughts,
   locatePassage,
   passageOccurrence,
   replacePassage,
   applyKeptFixes,
   replacePassages,
-  sameTags,
+  rewriteProblem,
   sentenceAround,
   settleRestatedNeighbors,
   withoutTags,
+  type RewriteProblem,
 } from "../../lib/fork/slop";
 import { SLOP_CHECKS, findShapeMatches, type SlopCheck, type SlopIssue } from "../../lib/fork/slop-shapes";
 import { isChatProvider } from "@marinara-engine/shared";
@@ -99,7 +98,7 @@ interface AutoFixReview {
     end: number;
     phrases: string[];
     issues: SlopIssue[];
-    reason: "tag" | "noAnswer" | "notes" | "repeats" | "newSlop";
+    reason: RewriteProblem;
   }>;
 }
 
@@ -132,6 +131,17 @@ function asSecondTry(issue: SlopIssue): SlopIssue {
     note: `a first rewrite of this sentence brought in "${issue.text.slice(0, 80)}"; fix it in plainer words, without that or anything like it`,
   };
 }
+
+/** The same for a rewrite that broke something other than style. */
+const SECOND_TRY_NOTES: Record<Exclude<RewriteProblem, "noAnswer" | "newSlop">, string> = {
+  tag: "a first rewrite changed the HTML around this sentence; return the sentence with no tags added",
+  notes: "a first rewrite broke this thought's shape; keep it one line inside its own pair of quotation marks",
+  marks: "a first rewrite lost or added a quotation mark or asterisk; keep each one exactly where it is",
+  repeats: "a first rewrite also retold the lines around this sentence; return this one sentence and nothing else",
+};
+
+/** What a reply is remembered by once it has been through the pass. */
+const checkedKey = (id: string, content: string) => `${id}:${content.length}:${content.slice(-40)}`;
 
 const HIGHLIGHT_NAME = "fork-slop";
 const TARGET_HIGHLIGHT_NAME = "fork-fix-target";
@@ -363,7 +373,7 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
         if (waits < 12) timer = setTimeout(() => void run(), 700);
         return;
       }
-      const key = `${reply.id}:${reply.content.length}:${reply.content.slice(-40)}`;
+      const key = checkedKey(reply.id, reply.content);
       if (autoCheckedRef.current.has(key)) return;
       autoCheckedRef.current.add(key);
       const original = reply.content;
@@ -435,17 +445,25 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
         };
         // One failed call (a provider hiccup) used to leave the whole reply as it was.
         const answers = await ask(passages).catch(() => ask(passages));
-        // A rewrite can lose one cliché and bring in another. Those sentences get a second try that is
-        // told what went wrong, and a rewrite that still adds slop is not used.
-        const added = (passage: (typeof passages)[number]) => {
-          const replacement = answers.get(passage.start);
-          return typeof replacement === "string"
-            ? issuesAdded(original, { ...passage, replacement }, phrases, checks)
-            : [];
-        };
+        // A rewrite can lose one cliché and bring in another, retell the line next to it or drop a quote
+        // mark. Those sentences get a second try that is told what went wrong, and one that still does
+        // it is not used.
+        const problemOf = (passage: (typeof passages)[number]) =>
+          rewriteProblem(original, { ...passage, replacement: answers.get(passage.start) ?? "" }, phrases, checks);
         const spoiled = passages.flatMap((passage) => {
-          const issues = added(passage);
-          return issues.length > 0 ? [{ ...passage, issues: [...passage.issues, ...issues.map(asSecondTry)] }] : [];
+          const problem = problemOf(passage);
+          if (problem === null || problem === "noAnswer") return [];
+          const notes =
+            problem === "newSlop"
+              ? issuesAdded(
+                  original,
+                  { ...passage, replacement: answers.get(passage.start) ?? "" },
+                  phrases,
+                  checks,
+                ).map(asSecondTry)
+              : [{ kind: "editor" as const, text: "", note: SECOND_TRY_NOTES[problem] }];
+          // First in line, since the server reads only so many.
+          return [{ ...passage, issues: [...notes, ...passage.issues] }];
         });
         if (spoiled.length > 0) {
           const second = await ask(spoiled, true).catch(() => new Map<number, string | null>());
@@ -453,24 +471,10 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
         }
         const rewrites: Array<(typeof passages)[number] & { replacement: string }> = [];
         const missed: AutoFixReview["missed"] = [];
-        const thoughts = notesThoughts(original);
         for (const passage of passages) {
-          const replacement = answers.get(passage.start);
-          const before = original.slice(passage.start, passage.end);
-          if (typeof replacement !== "string" || !replacement.trim()) {
-            missed.push({ ...passage, reason: "noAnswer" });
-          } else if (!sameTags(before, replacement)) {
-            missed.push({ ...passage, reason: "tag" });
-          } else if (
-            thoughts.some((range) => passage.start >= range.start && passage.end <= range.end) &&
-            !keepsNotesShape(before, replacement)
-          ) {
-            missed.push({ ...passage, reason: "notes" });
-          } else if (added(passage).length > 0) {
-            missed.push({ ...passage, reason: "newSlop" });
-          } else {
-            rewrites.push({ ...passage, replacement });
-          }
+          const problem = problemOf(passage);
+          if (problem === null) rewrites.push({ ...passage, replacement: answers.get(passage.start) ?? "" });
+          else missed.push({ ...passage, reason: problem });
         }
         // A rewrite that took in the sentence next to it replaces that one too, so it isn't told twice.
         // One that can't take its place isn't used.
@@ -486,7 +490,12 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
           toast.dismiss(toastId);
           return;
         }
-        if (swaps.length > 0) await onEdit(reply.id, replacePassages(original, swaps));
+        if (swaps.length > 0) {
+          const fixed = replacePassages(original, swaps);
+          // The fixed reply counts as checked, or the next thing to finish in this chat would fix it again.
+          autoCheckedRef.current.add(checkedKey(reply.id, fixed));
+          await onEdit(reply.id, fixed);
+        }
         setReview({ messageId: reply.id, original, swaps, kept: swaps.map(() => true), missed });
         const reviewAction = { label: localizeUi("ui.chat.forkfix.review"), onClick: () => setReviewOpen(true) };
         if (swaps.length === 0) {
@@ -530,7 +539,9 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
     }
     setReviewSaving(true);
     try {
-      await onEdit(review.messageId, applyKeptFixes(review.original, review.swaps, kept));
+      const next = applyKeptFixes(review.original, review.swaps, kept);
+      autoCheckedRef.current.add(checkedKey(review.messageId, next));
+      await onEdit(review.messageId, next);
       setReview({ ...review, kept });
     } catch {
       toast.error(localizeUi("ui.chat.forkfix.couldNotSave"));
@@ -1014,11 +1025,13 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
                           ? "ui.chat.forkfix.reviewReasonTag"
                           : miss.reason === "notes"
                             ? "ui.chat.forkfix.reviewReasonNotes"
-                            : miss.reason === "repeats"
-                              ? "ui.chat.forkfix.reviewReasonRepeats"
-                              : miss.reason === "newSlop"
-                                ? "ui.chat.forkfix.reviewReasonNewSlop"
-                                : "ui.chat.forkfix.reviewReasonNoAnswer",
+                            : miss.reason === "marks"
+                              ? "ui.chat.forkfix.reviewReasonMarks"
+                              : miss.reason === "repeats"
+                                ? "ui.chat.forkfix.reviewReasonRepeats"
+                                : miss.reason === "newSlop"
+                                  ? "ui.chat.forkfix.reviewReasonNewSlop"
+                                  : "ui.chat.forkfix.reviewReasonNoAnswer",
                       )}
                     </span>
                     <p className="whitespace-pre-wrap rounded-2xl border border-[rgba(255,150,30,0.6)] bg-[rgba(255,160,40,0.1)] px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-foreground">

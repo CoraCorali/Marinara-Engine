@@ -281,7 +281,7 @@ export function validAutoFixPassages(reply: string, passages: readonly AutoFixPa
 
 /** Undertow's header, notes and ledger: never marked, and only noise around the story for a line editor. */
 const NOT_STORY_BLOCK =
-  /<(scene_header|margin_notes|story_ledger|authors_note|author_note|thought|think|thinking)\b[^>]{0,2000}>[\s\S]*?<\/\1>\s*/gi;
+  /<(scene_header|margin_notes|story_ledger|authors_note|author_note|thought|think|thinking)\b[^>]{0,2000}>[\s\S]*?(?:<\/\1>\s*|$)/gi;
 
 /**
  * The marked reply as the editor reads it: the story alone, cut down around the first mark if long.
@@ -381,7 +381,12 @@ export function readAutoFixReply(raw: string, originals: readonly string[]): Arr
   return originals.map((original, index) => {
     const text = found.get(index + 1);
     if (text === undefined || text.includes(FIX_PART_OPEN) || text.includes(FIX_PART_CLOSE)) return null;
-    const cleaned = readFixPartReply(text, original);
+    // The marks number each sentence, so an answer sometimes opens with its number ("2: She sat.").
+    // One sentence is one line: a paragraph break in the answer would split the line it goes into.
+    const number = new RegExp(`^\\s*${index + 1}\\s*[:.)]\\s+`);
+    const numbered = number.test(text) && !number.test(original) ? text.replace(number, "") : text;
+    const line = original.includes("\n") ? numbered : numbered.trim().replace(/\s*\n\s*/g, " ");
+    const cleaned = readFixPartReply(line, original);
     return cleaned.trim() ? cleaned : null;
   });
 }
@@ -410,6 +415,15 @@ export function readFixPartReply(raw: string, original: string): string {
     text = bare;
   } else if (!originalQuoted && /^["“][\s\S]*["”]$/.test(text) && !/["“”]/.test(text.slice(1, -1))) {
     text = text.slice(1, -1).trim();
+  }
+  // The same for a thought in italics: a sentence that holds only the asterisk at one end keeps it,
+  // and a sentence with none doesn't gain a pair around it.
+  const inner = text.replace(/^\*+|\*+$/g, "");
+  if (!inner.includes("*") && inner.trim()) {
+    const open = core.match(/^\*+/)?.[0] ?? "";
+    const close = core.match(/\*+$/)?.[0] ?? "";
+    const stars = (core.match(/\*/g) ?? []).length;
+    if (stars === open.length + close.length) text = `${open}${inner}${close}`;
   }
   // Keep the passage's own edge whitespace, so it slots back in without gluing words together.
   const lead = original.match(/^\s*/)?.[0] ?? "";
