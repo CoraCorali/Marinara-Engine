@@ -1,7 +1,10 @@
 // Fork feature: the slop highlighter and Fix this part (see FORK.md).
 import {
   findEchoMatches,
+  findPileupHits,
+  findPileupMatches,
   findShapeMatches,
+  isPileup,
   plainBlanks,
   type IssueMatch,
   type SlopCheck,
@@ -427,6 +430,7 @@ export function findReplyIssues(
       story,
       checks.filter((check) => check !== "noEcho"),
     ),
+    ...findPileupMatches(story, checks),
     ...(checks.includes("noEcho") ? findEchoMatches(story, options.previousTurn) : []),
     ...(options.editor ?? []),
   ];
@@ -531,7 +535,11 @@ export function autoFixPassages(
       issues: [match.issue],
     });
   }
-  return passages.slice(0, MAX_AUTO_FIX_PASSAGES);
+  // Past the limit, a sentence flagged only for a pile-up gives way to one with a real problem.
+  const pileupOnly = (passage: AutoFixPassagePlan) => passage.issues.every((issue) => isPileup(issue.kind));
+  return [...passages.filter((passage) => !pileupOnly(passage)), ...passages.filter(pileupOnly)]
+    .slice(0, MAX_AUTO_FIX_PASSAGES)
+    .sort((left, right) => left.start - right.start);
 }
 
 /**
@@ -557,10 +565,49 @@ export function issuesLeft(
       kind: "phrase" as const,
       text: plainBlanks(match.phrase),
     })),
-    ...findShapeMatches(story, checks)
+    ...[...findShapeMatches(story, checks), ...findPileupHits(story, checks)]
       .filter((match) => match.start < to && match.end > from)
       .map((match) => match.issue),
   ];
+}
+
+/**
+ * Slop a rewrite brought in that its sentence didn't have: a listed phrase, a stock shape, a
+ * comparison or a doubled adjective. Asked to lose one cliché, a fix model often reaches for another
+ * ("caught the light like it meant something"), so every rewrite is read against what it replaced.
+ * -ing clauses don't count: one is ordinary, and the next reply's own pass sees a pile of them.
+ */
+export function issuesAdded(
+  original: string,
+  swap: { start: number; end: number; replacement: string },
+  phrases: readonly string[],
+  checks: readonly SlopCheck[],
+): SlopIssue[] {
+  const watched = checks.filter((check) => check !== "noEcho" && check !== "joinedSentences");
+  const found = (content: string, from: number, to: number) => {
+    const story = fixableOnly(content);
+    return [
+      ...findSlopMatches(story.slice(from, to), phrases).map((match) => ({
+        kind: "phrase" as const,
+        text: plainBlanks(match.phrase),
+      })),
+      ...[...findShapeMatches(story, watched), ...findPileupHits(story, watched)]
+        .filter((match) => match.start < to && match.end > from)
+        .map((match) => match.issue),
+    ];
+  };
+  const had = found(original, swap.start, swap.end).map((issue) => issue.kind);
+  const now = found(
+    replacePassage(original, swap.start, swap.end, swap.replacement),
+    swap.start,
+    swap.start + swap.replacement.length,
+  );
+  return now.filter((issue) => {
+    const at = had.indexOf(issue.kind);
+    if (at < 0) return true;
+    had.splice(at, 1);
+    return false;
+  });
 }
 
 /** The HTML tags in a stretch of text, in order. A rewrite that changes them is not used. */

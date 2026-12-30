@@ -1367,6 +1367,26 @@ of its own to say, and the model pulled the next sentence into the rewrite while
 - Sentences under six words are left alone, and a retelling in different words is not caught.
 - Every fix, automatic or by hand, is now told not to repeat or fold in the sentences around it.
 
+### The fixer checks its own work, and four more habits (2026-12-29)
+
+From 54 replies of Jules's Ty, Tucker and Charles chats. The fixer left almost nothing it knew how to find.
+What still read as slop was habits no check covered, and lines the fixer wrote itself: in the Charles chat
+"caught the light like it meant something" and "already tasting like regret" were both rewrites.
+
+- **A rewrite is read before it is used** (`issuesAdded`). If it brings in a listed phrase, a stock shape, a
+  comparison or a doubled adjective its sentence didn't have, that sentence gets one more try, told what went
+  wrong. If the second one still adds slop, the original stays and Review lists it under **Not fixed**.
+- **Plain sounds**: "let out a long sigh", "breath through his nose" (47 in those replies).
+- **Pile-ups.** Three checks only count what is past a reply's share, in narration only: **Rare images**
+  (comparisons, 1 stays, the longest), **One adjective** ("rough, calloused", 2 stay) and **Joined sentences**
+  (a sentence trailing off into an -ing clause, 4 stay). Each flags 3 a reply at most, and when a pass is full
+  they give way to other problems. Like No echo, they aren't highlighted on screen. Speech and thoughts are
+  left alone, so a character who talks in comparisons still does.
+- The fix model is told a rewrite is plainer than what it replaces: no new comparison, no hedging, no line that
+  hints something means more than it says.
+- A failed fix call is tried once more, and a reply whose check was cut off mid-read is no longer marked as
+  done. Four Tucker replies had listed words and no fixes at all; these are two ways the code could do that.
+
 ## Upstream files touched
 
 Fork-only code lives in `packages/client/src/lib/fork/`, `Fork*` components, `packages/shared/src/features/fork-bond-shapes.ts`, `packages/server/src/services/import/fork/`

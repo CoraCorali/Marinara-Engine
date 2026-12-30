@@ -230,6 +230,8 @@ export async function forkFixRoutes(app: FastifyInstance) {
       avoid?: unknown;
       connectionId?: unknown;
       debugMode?: unknown;
+      /** A second try at sentences already counted in the fix log. */
+      again?: unknown;
     };
     const chatId = typeof body.chatId === "string" ? body.chatId : "";
     const messageId = typeof body.messageId === "string" ? body.messageId : "";
@@ -381,9 +383,11 @@ export async function forkFixRoutes(app: FastifyInstance) {
     }
     // Which rules this reply needed, by name, so the next reply's prompt can say so (see recentFixesNote).
     const fixedIssues = passages.flatMap((passage, index) => (replacements[index] ? (passage.issues ?? []) : []));
-    await chats
-      .patchMetadata(chatId, (meta) => ({ [FIX_LOG_KEY]: withFixLog(meta[FIX_LOG_KEY], messageId, fixedIssues) }))
-      .catch((error: unknown) => logger.warn(error, "[fork-fix] Could not save which rules the fix needed"));
+    if (body.again !== true) {
+      await chats
+        .patchMetadata(chatId, (meta) => ({ [FIX_LOG_KEY]: withFixLog(meta[FIX_LOG_KEY], messageId, fixedIssues) }))
+        .catch((error: unknown) => logger.warn(error, "[fork-fix] Could not save which rules the fix needed"));
+    }
     return {
       replacements: passages.map((passage, index) => ({
         start: passage.start,

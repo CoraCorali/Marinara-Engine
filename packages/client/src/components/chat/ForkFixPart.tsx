@@ -16,6 +16,7 @@ import { useForkSlopStore } from "../../stores/fork-slop.store";
 import {
   autoFixPassages,
   findSlopMatches,
+  issuesAdded,
   issuesLeft,
   keepsNotesShape,
   locateEditorFlags,
@@ -98,7 +99,7 @@ interface AutoFixReview {
     end: number;
     phrases: string[];
     issues: SlopIssue[];
-    reason: "tag" | "noAnswer" | "notes" | "repeats";
+    reason: "tag" | "noAnswer" | "notes" | "repeats" | "newSlop";
   }>;
 }
 
@@ -121,6 +122,15 @@ function issueLabel(issue: SlopIssue, localizeUi: (key: string, options?: Record
     check: localizeUi(`ui.chat.forkfix.check.${issue.kind}`),
     text: quoted,
   });
+}
+
+/** What a rewrite added, worded for the fix model as a note on its second try. */
+function asSecondTry(issue: SlopIssue): SlopIssue {
+  return {
+    kind: "editor",
+    text: issue.text,
+    note: `a first rewrite of this sentence brought in "${issue.text.slice(0, 80)}"; fix it in plainer words, without that or anything like it`,
+  };
 }
 
 const HIGHLIGHT_NAME = "fork-slop";
@@ -385,6 +395,8 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
           toastId = undefined;
         }
         if (cancelled) {
+          // Not checked after all, so the pass that follows this one still gets to it.
+          autoCheckedRef.current.delete(key);
           // dismiss() with no id would clear every toast on screen.
           if (toastId !== undefined) toast.dismiss(toastId);
           return;
@@ -404,20 +416,41 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
         toastId === undefined ? {} : { id: toastId },
       );
       try {
-        const data = await api.post<{
-          replacements: Array<{ start: number; end: number; replacement: string | null }>;
-        }>("/fork-fix/auto", {
-          chatId,
-          messageId: reply.id,
-          passages: passages.map((passage) => ({
-            ...passage,
-            expected: original.slice(passage.start, passage.end),
-          })),
-          avoid: phrases,
-          connectionId: fixConnectionId,
-          debugMode,
+        const ask = async (wanted: typeof passages, again = false) => {
+          const data = await api.post<{
+            replacements: Array<{ start: number; end: number; replacement: string | null }>;
+          }>("/fork-fix/auto", {
+            chatId,
+            messageId: reply.id,
+            passages: wanted.map((passage) => ({
+              ...passage,
+              expected: original.slice(passage.start, passage.end),
+            })),
+            avoid: phrases,
+            connectionId: fixConnectionId,
+            debugMode,
+            again,
+          });
+          return new Map(data.replacements.map((swap) => [swap.start, swap.replacement]));
+        };
+        // One failed call (a provider hiccup) used to leave the whole reply as it was.
+        const answers = await ask(passages).catch(() => ask(passages));
+        // A rewrite can lose one cliché and bring in another. Those sentences get a second try that is
+        // told what went wrong, and a rewrite that still adds slop is not used.
+        const added = (passage: (typeof passages)[number]) => {
+          const replacement = answers.get(passage.start);
+          return typeof replacement === "string"
+            ? issuesAdded(original, { ...passage, replacement }, phrases, checks)
+            : [];
+        };
+        const spoiled = passages.flatMap((passage) => {
+          const issues = added(passage);
+          return issues.length > 0 ? [{ ...passage, issues: [...passage.issues, ...issues.map(asSecondTry)] }] : [];
         });
-        const answers = new Map(data.replacements.map((swap) => [swap.start, swap.replacement]));
+        if (spoiled.length > 0) {
+          const second = await ask(spoiled, true).catch(() => new Map<number, string | null>());
+          for (const [start, replacement] of second) if (replacement?.trim()) answers.set(start, replacement);
+        }
         const rewrites: Array<(typeof passages)[number] & { replacement: string }> = [];
         const missed: AutoFixReview["missed"] = [];
         const thoughts = notesThoughts(original);
@@ -433,6 +466,8 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
             !keepsNotesShape(before, replacement)
           ) {
             missed.push({ ...passage, reason: "notes" });
+          } else if (added(passage).length > 0) {
+            missed.push({ ...passage, reason: "newSlop" });
           } else {
             rewrites.push({ ...passage, replacement });
           }
@@ -981,7 +1016,9 @@ export function ForkFixPart({ chatId, messages, onEdit, busy }: Props) {
                             ? "ui.chat.forkfix.reviewReasonNotes"
                             : miss.reason === "repeats"
                               ? "ui.chat.forkfix.reviewReasonRepeats"
-                              : "ui.chat.forkfix.reviewReasonNoAnswer",
+                              : miss.reason === "newSlop"
+                                ? "ui.chat.forkfix.reviewReasonNewSlop"
+                                : "ui.chat.forkfix.reviewReasonNoAnswer",
                       )}
                     </span>
                     <p className="whitespace-pre-wrap rounded-2xl border border-[rgba(255,150,30,0.6)] bg-[rgba(255,160,40,0.1)] px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-foreground">

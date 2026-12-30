@@ -21,6 +21,10 @@ export const SLOP_CHECKS = [
   "noGrading",
   "ownership",
   "stockShapes",
+  "plainSounds",
+  "rareImages",
+  "oneAdjective",
+  "joinedSentences",
   "noEcho",
 ] as const;
 export type SlopCheck = (typeof SLOP_CHECKS)[number];
@@ -262,6 +266,16 @@ const SHAPES: ReadonlyArray<{ check: SlopCheck; where: Where; pattern: RegExp }>
       `\\b(?:a|one|another|half a) (?:long |full )?heartbeat\\b|\\b(?:a split|a fraction of a|half a) second\\b`,
     ),
   },
+
+  // ── Plain sounds: a sigh, grunt or laugh announced as a thing let out ──
+  { check: "plainSounds", where: "narration", pattern: shape(`\\b(?:let|lets|letting) out (?:a|an|another|one)\\b`) },
+  {
+    check: "plainSounds",
+    where: "narration",
+    pattern: shape(
+      `\\b(?:breath|exhale[ds]?|exhaling|sigh(?:s|ed|ing)?|grunt(?:s|ed|ing)?|huff(?:s|ed|ing)?|snort(?:s|ed|ing)?|hiss(?:es|ed|ing)?|groan(?:s|ed|ing)?|laugh(?:s|ed|ing)?) (?:out )?through (?:his|her|its|their) (?:nose|teeth)\\b`,
+    ),
+  },
 ];
 
 /**
@@ -328,6 +342,104 @@ export function findShapeMatches(text: string, checks: readonly SlopCheck[], voi
     }
   }
   return matches.sort((left, right) => left.start - right.start || right.end - left.end);
+}
+
+// ── Pile-ups: habits that read fine once and turn to slop when a reply leans on them ──
+
+/** The checks that only count past what one reply can carry. */
+export type PileupCheck = "rareImages" | "oneAdjective" | "joinedSentences";
+
+const ADJECTIVES =
+  "big|blunt|bright|broad|calloused|careful|clean|cold|cool|crooked|damp|dark|deep|dense|dirty|dry|dull|easy|faint|fast|fat|fine|firm|flat|full|glossy|gravelly|greasy|greedy|hard|heavy|high|hoarse|hollow|hot|huge|hungry|lazy|light|little|long|loose|loud|low|massive|messy|narrow|noisy|pale|plush|quick|quiet|ragged|rapid|raw|ripe|rough|round|scarred|sharp|shiny|short|shuddering|silky|sleepy|slick|slow|small|smooth|snug|soft|solid|sore|springy|steady|sticky|stiff|strong|sweaty|sweet|swollen|tall|tender|thick|thin|tight|tiny|tired|warm|wet|wide|wild|work-rough";
+
+const PILEUPS: Readonly<
+  Record<PileupCheck, { keep: number; most: number; patterns: readonly RegExp[]; perSentence?: boolean }>
+> = {
+  // Comparisons. Undertow allows one a reply; speech and thoughts keep theirs.
+  rareImages: {
+    keep: 1,
+    most: 3,
+    patterns: [
+      shape(
+        `(?<!\\b(?:would|didn't|don't|doesn't|did|do|you|i|we|they|to|really|not|never|anything|something|nothing) )\\blike (?:(?:a|an|the|some|two|three|his|her|their|somebody|someone|nobody) [\\p{L}]|(?:it|he|she|they)(?:'d|'s|'re)? [\\p{L}]|(?:regret|trouble|sin|money|victory|defeat|heaven|hell|danger|freedom|nothing)\\b)[^.,;:!?\\n"“”*]{0,80}`,
+      ),
+      shape(`\\bas (?:if|though)\\b[^.,;:!?\\n"“”*]{0,80}`),
+      shape(
+        `\\b(?:big|black|clean|cold|crazy|dark|dry|dumb|easy|flat|guilty|happy|hard|heavy|hot|light|loud|mean|pale|plain|pretty|quick|quiet|reckless|red|sharp|slow|smooth|soft|solid|steady|stiff|still|strong|sweet|tender|thick|tight|warm|white|wide) as (?!(?:he|she|it|they|his|her|its|their|the|soon|long|much|well|ever|before|usual|always|if|though|when|we|you|i|though)\\b)(?:a |an )?[\\p{L}]+`,
+      ),
+    ],
+  },
+  // Two adjectives stacked on one noun: "rough, calloused palm", "slow, greedy squeeze".
+  oneAdjective: {
+    keep: 2,
+    most: 3,
+    patterns: [
+      shape(
+        `(?<![\\p{L}-])(?:${ADJECTIVES}), (?:${ADJECTIVES})(?= [\\p{L}])(?! (?:and|but|or|as|in|on|at|with|from)\\b)`,
+      ),
+    ],
+  },
+  // A main action trailing off into an -ing clause: "..., his thumb rubbing her wrist."
+  joinedSentences: {
+    keep: 4,
+    most: 3,
+    perSentence: true,
+    patterns: [
+      shape(
+        `(?<=[\\p{L}*"“”]), (?:(?:still|already|just|both|all the while) )?(?:(?:his|her|its|their|the|both|one) (?:(?!(?:was|were|is|are|been|be|kept|keeps|had|started|stopped|went|came|stayed|and)\\b)[\\p{L}\\u0027\\u2019-]+ ){1,3})?(?:[\\p{L}]+ly )?(?!(?:during|including|according|something|nothing|anything|everything|morning|evening|ceiling|king|ring|string|thing|wing|spring|darling|being|building|clothing|wedding|railing|painting)\\b)[\\p{L}]{2,}ing\\b`,
+      ),
+    ],
+  },
+};
+
+const PILEUP_CHECKS = Object.keys(PILEUPS) as PileupCheck[];
+export const isPileup = (kind: SlopIssueKind): kind is PileupCheck => (PILEUP_CHECKS as string[]).includes(kind);
+
+/** Every comparison, stacked pair of adjectives and trailing -ing clause in the narration, in order. */
+export function findPileupHits(text: string, checks: readonly SlopCheck[]): IssueMatch[] {
+  const mask = dialogueMask(text);
+  const hits: IssueMatch[] = [];
+  for (const check of PILEUP_CHECKS) {
+    if (!checks.includes(check)) continue;
+    const { patterns, perSentence } = PILEUPS[check];
+    const mine: IssueMatch[] = [];
+    for (const pattern of patterns) {
+      for (const match of text.matchAll(pattern)) {
+        const start = match.index ?? 0;
+        const end = start + match[0].length;
+        if (mask[start] === 1 || mine.some((hit) => hit.start < end && start < hit.end)) continue;
+        mine.push({ start, end, issue: { kind: check, text: plainBlanks(match[0]).replace(/^, /, "") } });
+      }
+    }
+    mine.sort((left, right) => left.start - right.start);
+    hits.push(
+      ...(perSentence
+        ? mine.filter((hit, index) => index === 0 || /[.!?…\n]/.test(text.slice(mine[index - 1]!.end, hit.start)))
+        : mine),
+    );
+  }
+  return hits.sort((left, right) => left.start - right.start);
+}
+
+/**
+ * What one reply has too many of. A comparison or an -ing clause is ordinary writing, so a few stay;
+ * past that the extras are flagged, a few a reply. The comparison kept is the longest: the specific
+ * one ("like the towing sign at the gate was printed in Spanish") over the stock one ("like a kid").
+ */
+export function findPileupMatches(text: string, checks: readonly SlopCheck[]): IssueMatch[] {
+  const hits = text ? findPileupHits(text, checks) : [];
+  return PILEUP_CHECKS.flatMap((check) => {
+    const { keep, most } = PILEUPS[check];
+    const mine = hits.filter((hit) => hit.issue.kind === check);
+    if (mine.length <= keep) return [];
+    const extra =
+      check === "rareImages"
+        ? [...mine]
+            .sort((left, right) => left.end - left.start - (right.end - right.start))
+            .slice(0, mine.length - keep)
+        : mine.slice(keep);
+    return extra.slice(0, most);
+  }).sort((left, right) => left.start - right.start);
 }
 
 // ── No echo: the writer's own words handed back ──

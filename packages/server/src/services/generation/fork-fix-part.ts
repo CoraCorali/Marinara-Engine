@@ -84,6 +84,8 @@ function lineEditorRules(writer: string, avoid: readonly string[]): string[] {
     '- In a sex scene, name bodies in plain explicit words (cock, pussy, clit, ass, tits, cum). Heat and wetness are things a body feels, never a name for one: no "her heat," "walls," "entrance," "core," "length," "bud" or "slick" standing in for a body part or for wetness, and no clinical terms.',
     "- Fold features into motion instead of listing them, and vary sentence length. Do not stack three parallel adjectives or clauses; keep the strongest one or two.",
     "- Swap a stock verb or image for a plain specific one. Do not reach for dramatic words like loomed, hefted, smirked or predatory, and add no new metaphor unless the original had one.",
+    "- A rewrite is plainer than what it replaces, never prettier. No comparison the original didn't have, no hedging about what something might be, and no line hinting that a thing means something without saying what. When there is nothing plain left to say, make the sentence shorter.",
+    "- Read the sentence before it first, and don't use its telling words again.",
     '- Say what a thing is, never what it isn\'t: no "not X, but Y" shapes. No "really", "truly" or "genuinely" for emphasis.',
     "- Characters keep their own voices and edges: a cold one stays cold, a crude one stays crude, a smooth one stays smooth, and nobody turns nicer or more agreeable than the original had them. Dialogue keeps the speaker's own words, slang and grammar.",
     "- A fixed line of dialogue is still that speaker talking: their card and their voice line, when one is given (sentence shape, speed, cursing, how they dodge, pet phrase), set the words. It never comes out more polished, more articulate or gentler than the speaker would say it.",
@@ -222,6 +224,22 @@ export const CHECK_FIXES: Record<string, { name: string; fix: string }> = {
   stockShapes: {
     name: "Stock shapes",
     fix: "A pause timed like a stopwatch (a few seconds, a heartbeat, a fraction of a second). Drop the count and show what fills the moment, or let the next action simply come.",
+  },
+  plainSounds: {
+    name: "Plain sounds",
+    fix: "A sigh, grunt, laugh or breath announced as something let out, or sent through a nose or teeth. Use the plain verb for the sound (he grunted, the dog whined), or drop the sound and keep what the body does. Don't put another announced sound in its place.",
+  },
+  rareImages: {
+    name: "Rare images",
+    fix: "The narration has more comparisons than one reply can carry. Cut this one and write the plain thing it was describing, or end the sentence where the comparison began. Put no other comparison in its place.",
+  },
+  oneAdjective: {
+    name: "One adjective",
+    fix: "Two adjectives stacked on one noun. Keep the one that tells more and cut the other.",
+  },
+  joinedSentences: {
+    name: "Joined sentences",
+    fix: 'The sentence makes its point and then trails off into an -ing clause, and the reply has too many of those. Join the second action with "and" and a plain verb, give it its own sentence, or cut it if it adds nothing. Add nothing new.',
   },
   noEcho: {
     name: "No echo",
@@ -489,7 +507,7 @@ export const SCAN_RULES: ReadonlyArray<{ name: string; looksFor: string }> = [
   {
     name: "Plain rhetoric",
     looksFor:
-      'rooms, objects or weather acting alive; a split state (half one feeling, half another); a trailer line hinting at what\'s coming; a question in the narration answered right away; praise by double negative; a figure corrected upward mid-sentence; one sentence ending on a word and the next opening with it; three or more sentences in a row opening the same way; a chain of "and this and that and the other"',
+      'rooms, objects or weather acting alive; a split state (half one feeling, half another); a trailer line hinting at what\'s coming; a question in the narration answered right away; praise by double negative; a figure corrected upward mid-sentence; one sentence ending on a word and the next opening with it; three or more sentences in a row opening the same way; a chain of "and this and that and the other"; a line hinting that something means more than it says, without saying what',
   },
   { name: "No recaps", looksFor: "someone tells another person what they both already know" },
   {

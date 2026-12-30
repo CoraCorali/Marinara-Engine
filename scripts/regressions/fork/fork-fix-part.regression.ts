@@ -682,3 +682,60 @@ assert.equal(both.length, 1);
 assert.equal(replacePassages(heater, both), `${heaterFix}${blanked(" The coils clanked twice.")}`);
 assert.ok(notesSystem!.content.includes("never repeat or fold in what they say"), "and the model is told not to");
 console.log("fork fix part, a rewrite that takes in its neighbor: ok");
+
+// ── Pile-ups, and a rewrite that brings in new slop ──
+const { findPileupHits, findPileupMatches } = await import("../../../packages/client/src/lib/fork/slop-shapes.js");
+const { issuesAdded } = await import("../../../packages/client/src/lib/fork/slop.js");
+assert.deepEqual(shapeKinds("The dog let out a long sigh."), ["plainSounds"]);
+assert.deepEqual(shapeKinds("He sighed through his nose."), ["plainSounds"]);
+assert.deepEqual(shapeKinds("He let the dog out. She let out the seam."), [], "letting something out is no sound");
+const pileups = (text: string) =>
+  findPileupMatches(text, SLOP_CHECKS).map((match) => [match.issue.kind, match.issue.text]);
+// One comparison is a reply's allowance; of two, the specific one stays. Speech keeps its own.
+assert.deepEqual(pileups("He ran like a kid."), []);
+assert.deepEqual(
+  pileups('He ran like a kid. "Quit squealing like a pig," he said. The sign hung there like it was printed in Greek.'),
+  [["rareImages", "like a kid"]],
+);
+assert.deepEqual(
+  findPileupHits("She would like a drink. He didn't like the look of it. As soon as he could, he left.", SLOP_CHECKS),
+  [],
+  "wanting something is not a comparison",
+);
+assert.deepEqual(pileups("A rough, calloused palm. A slow, heavy step. A low, lazy laugh."), [
+  ["oneAdjective", "low, lazy"],
+]);
+const tail = "He sat down, his thumb rubbing the glass. ";
+assert.equal(pileups(tail.repeat(4)).length, 0, "a few trailing clauses are ordinary writing");
+assert.deepEqual(
+  pileups(tail.repeat(6)).map(([kind]) => kind),
+  ["joinedSentences", "joinedSentences"],
+);
+assert.deepEqual(
+  findPileupHits("It was late, and her shorts were lying there. He was tired, during the morning.", SLOP_CHECKS),
+  [],
+);
+assert.deepEqual(pileups(tail.repeat(6).replace(/ /g, "\u2800")).length, 2, "Braille blanks read as spaces");
+// Past the limit, a pile-up gives way to a listed phrase further down.
+const crowded = `${"He shrugged, his hand rubbing his neck. He really wanted it. ".repeat(11)}A shiver down her spine.`;
+const crowdedPassages = autoFixPassages(crowded, ["shiver down her spine"], { checks: SLOP_CHECKS });
+assert.equal(crowdedPassages.length, 12);
+assert.ok(crowdedPassages.some((passage) => passage.phrases.length > 0));
+assert.ok(crowdedPassages.every((passage) => passage.issues.every((issue) => issue.kind !== "joinedSentences")));
+// The two lines from Jules's Charles chat that the fixer wrote itself.
+const chain = "The chain was a testament to money. Dana squinted.";
+const chainEnd = chain.indexOf(" Dana");
+const kindsAdded = (replacement: string) =>
+  issuesAdded(chain, { start: 0, end: chainEnd, replacement }, ["testament to"], SLOP_CHECKS).map(
+    (issue) => issue.kind,
+  );
+assert.deepEqual(kindsAdded("It caught the light like it meant something."), ["rareImages"]);
+assert.deepEqual(kindsAdded("The gin already tasting like regret."), ["rareImages"]);
+assert.deepEqual(kindsAdded("The chain was real gold."), []);
+assert.deepEqual(
+  kindsAdded("The chain was still a testament to money."),
+  [],
+  "what the sentence already had isn't new",
+);
+for (const kind of ["plainSounds", "rareImages", "oneAdjective", "joinedSentences"]) assert.ok(CHECK_FIXES[kind], kind);
+console.log("fork fix part, pile-ups and new slop in a rewrite: ok");
