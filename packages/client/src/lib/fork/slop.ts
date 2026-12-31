@@ -647,7 +647,8 @@ export function sameTags(original: string, rewrite: string): boolean {
 /**
  * Whether a rewrite leaves quotation marks and asterisks the way they pair up in the reply. One lost
  * or added turns the rest of the line into speech or italics. Inside a line of speech the count has
- * to match; in narration a rewrite may add or drop a whole pair.
+ * to match; in narration a rewrite may add or drop a whole pair. A passage that is a whole spoken
+ * line has to come back as speech: narration in its place would take the character's line away.
  */
 export function keepsMarks(original: string, swap: { start: number; end: number; replacement: string }): boolean {
   const before = original.slice(swap.start, swap.end);
@@ -655,6 +656,11 @@ export function keepsMarks(original: string, swap: { start: number; end: number;
   if (count(before, /\*/g) % 2 !== count(swap.replacement, /\*/g) % 2) return false;
   const had = count(before, /["“”]/g);
   const has = count(swap.replacement, /["“”]/g);
+  if (
+    /^\s*["“][\s\S]*["”]\s*$/.test(plainBlanks(before)) &&
+    !/^\s*["“][\s\S]*["”]\s*$/.test(plainBlanks(swap.replacement))
+  )
+    return false;
   if (had === has) return true;
   const story = fixableOnly(original);
   const spoken = dialogueMask(story)[swap.start] === 1 && !/^["“*]/.test(before);
@@ -840,6 +846,10 @@ export function settleRestatedNeighbors<
       // Also when it was only part of a longer sentence there ("…, Miss Nyeli, I am so sorry…").
       return (length >= 4 && around.has(key)) || (length >= 6 && outside.some((text) => text.includes(` ${key} `)));
     });
+    // Nor may it mostly retell a sentence further off, as a rewrite meant for that one would.
+    repeated ||= [...around].some(
+      (sentence) => restated(swap.replacement, sentence) !== "none" && restated(written, sentence) === "none",
+    );
     // Not used after all: whatever it was about to fold in keeps its own rewrite.
     if (repeated) {
       repeats.push(first);

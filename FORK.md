@@ -1398,6 +1398,11 @@ What still read as slop was habits no check covered, and lines the fixer wrote i
   rewrite that would unpair a quote mark or asterisk isn't used, and Review says so; a ledger with no closing tag
   is never read as story; an already fixed reply isn't fixed a second time. A rewrite refused for any of these, or
   for retelling a neighbor, now gets a second try that is told what went wrong (`rewriteProblem`).
+- **Every rewrite says which sentence it is for (2026-12-31).** In a Charles chat the fix model lost count, and
+  Blair's two spoken lines came back as narration written for sentences further down. Each `<fix>` now repeats its
+  sentence's first words (`was`); an answer under the wrong number goes to the sentence it names, and one that names
+  none isn't used. A whole spoken line has to come back as speech (`keepsMarks`), and a rewrite that mostly retells
+  a sentence anywhere in the reply isn't used, not only the one next door.
 - A failed fix call is tried once more, and a reply whose check was cut off mid-read is no longer marked as
   done. Four Tucker replies had listed words and no fixes at all; these are two ways the code could do that.
 

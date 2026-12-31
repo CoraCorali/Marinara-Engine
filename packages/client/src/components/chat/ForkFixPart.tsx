@@ -136,7 +136,8 @@ function asSecondTry(issue: SlopIssue): SlopIssue {
 const SECOND_TRY_NOTES: Record<Exclude<RewriteProblem, "noAnswer" | "newSlop">, string> = {
   tag: "a first rewrite changed the HTML around this sentence; return the sentence with no tags added",
   notes: "a first rewrite broke this thought's shape; keep it one line inside its own pair of quotation marks",
-  marks: "a first rewrite lost or added a quotation mark or asterisk; keep each one exactly where it is",
+  marks:
+    "a first rewrite lost or added a quotation mark or asterisk; keep each one exactly where it is, and a spoken line stays a spoken line",
   repeats: "a first rewrite also retold the lines around this sentence; return this one sentence and nothing else",
 };
 

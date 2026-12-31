@@ -330,7 +330,7 @@ export function buildAutoFixMessages(request: AutoFixRequest): Array<{ role: "sy
     "- A marked sentence inside <margin_notes> is a character's private thought from the writer's planning notes, in their own voice. Rewrite it as that thought: one line, inside its own pair of quotation marks, with no quotation marks or \"|\" inside it.",
     ...lineEditorRules(writer, avoid),
     "",
-    'Return one <fix n="number">rewritten sentence</fix> for each marked sentence, in order, and nothing else: no markers, no notes and no explanation.',
+    'Return one <fix n="number" was="start">rewritten sentence</fix> for each marked sentence, in order, and nothing else: no markers, no notes and no explanation. "start" is the first four words of the marked sentence as it stands now, without quotation marks, so each rewrite goes back to the right sentence. A spoken line comes back as a spoken line and narration as narration.',
   ].join("\n");
 
   const issues = passages.map(issuesOf);
@@ -368,18 +368,71 @@ export function buildAutoFixMessages(request: AutoFixRequest): Array<{ role: "sy
   ];
 }
 
+/** How many opening words an answer repeats to say which sentence it is for. */
+const START_WORDS = 4;
+
+const startOf = (text: string) =>
+  (
+    text
+      .replace(/<[^>]*>/g, " ")
+      .replace(/’/g, "'")
+      .toLocaleLowerCase()
+      .match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) ?? []
+  ).slice(0, START_WORDS);
+
+/** The `<fix>` tag a sentence's answer opens with. */
+const fixTag = (index: number, original: string) => `<fix n="${index + 1}" was="${startOf(original).join(" ")}">`;
+
+/** The answers as one block, the way the model is asked to write them. */
+export function autoFixAnswers(texts: ReadonlyArray<string | null>, originals: readonly string[]): string {
+  return originals
+    .map((original, index) => `${fixTag(index, original)}${(texts[index] ?? original).trim()}</fix>`)
+    .join("\n");
+}
+
 /**
- * The rewritten sentences by number, cleaned the way a single fix is. A missing, empty or marker-
- * bearing answer becomes null, which keeps that sentence as it was.
+ * Which sentence each answer belongs to. The number says so, and `was` (the sentence's first words)
+ * proves it: a model sometimes loses count and hands a rewrite back under another sentence's number,
+ * which once put narration where a character's line had been. An answer whose `was` names another
+ * marked sentence goes to that one; one that names none of them isn't used.
+ */
+function answersBySentence(raw: string, originals: readonly string[]): Map<number, string> {
+  const starts = originals.map(startOf);
+  const begins = (index: number, words: readonly string[]) => {
+    const start = starts[index] ?? [];
+    const length = Math.min(start.length, words.length);
+    return length > 0 && words.slice(0, length).every((word, at) => word === start[at]);
+  };
+  const found = new Map<number, string>();
+  const moved: Array<[number, string]> = [];
+  for (const match of raw.matchAll(
+    /<fix\s+n\s*=\s*["']?(\d+)["']?(?:\s+was\s*=\s*"([^">]*)")?\s*>([\s\S]*?)<\/fix>/gi,
+  )) {
+    const index = Number(match[1]) - 1;
+    const text = match[3] ?? "";
+    const was = startOf(match[2] ?? "");
+    const answer = startOf(text);
+    // No `was`, or the rewrite's own first words in it: the number is all there is to go by.
+    const says = was.length > 0 && !was.every((word, at) => word === answer[at]);
+    if (!says || begins(index, was)) {
+      if (!found.has(index)) found.set(index, text);
+      continue;
+    }
+    const named = starts.flatMap((_, at) => (begins(at, was) ? [at] : []));
+    if (named.length === 1) moved.push([named[0]!, text]);
+  }
+  for (const [index, text] of moved) if (!found.has(index)) found.set(index, text);
+  return found;
+}
+
+/**
+ * The rewritten sentences, each on the sentence it is for, cleaned the way a single fix is. A
+ * missing, empty or marker-bearing answer becomes null, which keeps that sentence as it was.
  */
 export function readAutoFixReply(raw: string, originals: readonly string[]): Array<string | null> {
-  const found = new Map<number, string>();
-  for (const match of (raw ?? "").matchAll(/<fix\s+n\s*=\s*["']?(\d+)["']?\s*>([\s\S]*?)<\/fix>/gi)) {
-    const n = Number(match[1]);
-    if (!found.has(n)) found.set(n, match[2] ?? "");
-  }
+  const found = answersBySentence(raw ?? "", originals);
   return originals.map((original, index) => {
-    const text = found.get(index + 1);
+    const text = found.get(index);
     if (text === undefined || text.includes(FIX_PART_OPEN) || text.includes(FIX_PART_CLOSE)) return null;
     // The marks number each sentence, so an answer sometimes opens with its number ("2: She sat.").
     // One sentence is one line: a paragraph break in the answer would split the line it goes into.

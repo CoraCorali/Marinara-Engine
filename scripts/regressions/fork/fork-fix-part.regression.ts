@@ -855,3 +855,57 @@ assert.deepEqual(
   ["She let out a sigh."],
 );
 console.log("fork fix part, answers that broke the line: ok");
+
+// ── 2026-12-31: a rewrite handed back under another sentence's number ──
+// Blair's two spoken lines came back as narration that belonged to sentences further down.
+const { settleRestatedNeighbors: settleFar } = await import("../../../packages/client/src/lib/fork/slop.js");
+const parkLine = '"I thought you knew every family on Wisteria Court."';
+const parkVoice = "Her voice was pleasant, the same one she used on the hospital auxiliary committee.";
+const parkFrown = "Malaki frowned the exact way his daddy frowned when somebody got a number wrong.";
+const park = blanked(`${parkLine} Blair said. ${parkVoice}\n\nTheo came running after the ball.\n\n${parkFrown}`);
+const parkSwap = (sentence: string, replacement: string) => swapFor(park, blanked(sentence), replacement);
+const narrated = "Blair said it pleasant, the same voice she used on the hospital auxiliary committee.";
+assert.equal(rewriteProblem(park, parkSwap(parkLine, narrated), [], []), "marks", "a spoken line stays spoken");
+assert.equal(rewriteProblem(park, parkSwap(parkLine, '"You know Wisteria Court."'), [], []), null);
+assert.equal(
+  rewriteProblem(park, parkSwap(parkLine, '"You know Wisteria Court," she said, "all of it."'), [], []),
+  null,
+);
+assert.equal(
+  settleFar(park, [
+    parkSwap("Theo came running after the ball.", "His daddy frowned when somebody got a number wrong."),
+  ]).repeats.length,
+  1,
+  "a sentence that mostly retells one further off isn't used",
+);
+assert.equal(settleFar(park, [parkSwap(parkFrown, "Malaki frowned the way his daddy did.")]).repeats.length, 0);
+// The model says which sentence each answer is for, so a wrong number is caught and put right.
+const parkOriginals = [parkLine, parkVoice, parkFrown].map(blanked);
+assert.deepEqual(
+  readAutoFixReply(
+    `<fix n="1" was="Her voice was pleasant">${narrated}</fix>\n<fix n="2" was="Malaki frowned the exact">Malaki scowled.</fix>\n<fix n="3" was="I thought you knew">"You know Wisteria Court."</fix>`,
+    parkOriginals,
+  ),
+  ['"You know Wisteria Court."', narrated, "Malaki scowled."],
+  "answers go to the sentence they name",
+);
+assert.deepEqual(
+  readAutoFixReply('<fix n="1" was="Dana took a pull">Dana drank.</fix>', parkOriginals),
+  [null, null, null],
+  "an answer for no marked sentence isn't used",
+);
+assert.deepEqual(
+  readAutoFixReply(
+    '<fix n="3" was="Malaki scowled">Malaki scowled.</fix><fix n="2">She was pleasant.</fix>',
+    parkOriginals,
+  ),
+  [null, "She was pleasant.", "Malaki scowled."],
+  "echoing the new words, or nothing, goes by the number",
+);
+assert.ok(
+  buildAutoFixMessages({
+    reply: "She sank down.",
+    passages: [{ start: 0, end: 14, phrases: ["sank"] }],
+  })[0]!.content.includes('was="'),
+);
+console.log("fork fix part, answers under the wrong number: ok");

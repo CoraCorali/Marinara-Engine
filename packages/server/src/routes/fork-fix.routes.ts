@@ -17,6 +17,7 @@ import {
   buildSlopScanMessages,
   findAvoidedPhrases,
   isValidFixRange,
+  autoFixAnswers,
   readAutoFixReply,
   readFixPartReply,
   readSlopScanReply,
@@ -360,13 +361,11 @@ export async function forkFixRoutes(app: FastifyInstance) {
             ...messages,
             {
               role: "assistant",
-              content: replacements
-                .map((text, index) => `<fix n="${index + 1}">${(text ?? originals[index]!).trim()}</fix>`)
-                .join("\n"),
+              content: autoFixAnswers(replacements, originals),
             },
             {
               role: "user",
-              content: `Some of those still use phrases from the slop list:\n${notes.join("\n")}\nReturn only those numbered <fix> tags again, rewritten without the phrases, ${SLOP_RETRY_HINT}.`,
+              content: `Some of those still use phrases from the slop list:\n${notes.join("\n")}\nReturn only those <fix> tags again, each with the same n and was, rewritten without the phrases, ${SLOP_RETRY_HINT}.`,
             },
           ],
           { model: resolved.model, ...FIX_CALL_OPTIONS },
